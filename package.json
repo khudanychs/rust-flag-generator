@@ -5,10 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "wasm-pack build flag-processor --target web --out-dir ../src/pkg --release --locked && vite",
-    "build": "wasm-pack build flag-processor --target web --out-dir ../src/pkg --release --locked && tsc -b && vite build",
+    "wasm": "wasm-pack build flag-processor --target web --out-dir ../src/pkg --release --locked",
+    "typecheck": "node --input-type=module -e \"import fs from 'node:fs'; import { execSync } from 'node:child_process'; if (!fs.existsSync('src/pkg/flag_processor.d.ts')) execSync('pnpm run wasm', { stdio: 'inherit' });\" && tsc -b",
+    "build": "pnpm run wasm && pnpm run typecheck && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "node --test --experimental-strip-types tests/flags.test.ts",
+    "test": "pnpm run wasm && pnpm run typecheck && node --test --experimental-strip-types tests/*.test.ts",
     "test:e2e": "playwright test"
   },
   "dependencies": {

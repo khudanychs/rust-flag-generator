@@ -29,3 +29,13 @@ src/pkg/
 # Rust build artifacts
 flag-processor/target/
 flag-processor/Cargo.lock
+
+# Playwright reports, results, and browser caches
+playwright-report/
+test-results/
+blob-report/
+playwright/.cache/
+
+# Ignored test output artifacts (e.g. generated flag grids)
+test-output/
+tests/output/
