@@ -4,10 +4,12 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
+    "dev": "wasm-pack build flag-processor --target web --out-dir ../src/pkg --release --locked && vite",
+    "build": "wasm-pack build flag-processor --target web --out-dir ../src/pkg --release --locked && tsc -b && vite build",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test --experimental-strip-types tests/flags.test.ts",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "react": "^19.2.6",
@@ -15,6 +17,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.0",
     "@types/node": "^24.12.3",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
