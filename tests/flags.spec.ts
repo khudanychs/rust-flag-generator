@@ -171,11 +171,18 @@ async function waitForGalleryReady(page: Page, expectedCount?: number): Promise<
   }
 }
 
-async function downloadCardPng(page: Page, cardIndex = 0): Promise<Uint8Array> {
-  const btn = galleryCards(page).nth(cardIndex).getByRole("button", { name: /png/i });
+async function downloadCardPng(
+  page: Page,
+  cardIndex = 0,
+  qualityOption: RegExp = /^original/i,
+): Promise<Uint8Array> {
+  const card = galleryCards(page).nth(cardIndex);
+  const btn = card.getByRole("button", { name: /png/i });
+  await btn.click();
+  const optionBtn = card.getByRole("menuitem", { name: qualityOption });
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    btn.click(),
+    optionBtn.click(),
   ]);
   const filePath = await download.path();
   expect(filePath).toBeTruthy();
@@ -307,20 +314,81 @@ test("resizes to 768x512, verifies PNG/SVG exports, and matches PNG to SVG with 
   const rasterizedSvg = await rasterizeSvgInBrowser(page, svgText, 768, 512);
   assertImagesMatch(exportedPng, rasterizedSvg, 2, "exported PNG vs rasterized SVG");
 
-  // Select 4K UHD preset on the 768x512 (3:2) flag and verify native 3840x2560 PNG export.
-  const resolutionSelect = page.getByLabel(/png resolution/i);
-  await expect(resolutionSelect).toHaveValue("custom");
-  await resolutionSelect.selectOption("4k");
-  const pngBtn = galleryCards(page).nth(0).getByRole("button", { name: /png/i });
+  // Open per-card PNG quality menu on the 768x512 (3:2) flag and export 4K UHD (3840 × 2560).
+  const firstCard = galleryCards(page).nth(0);
+  const pngBtn = firstCard.getByRole("button", { name: /png/i });
+  await expect(pngBtn).toHaveAttribute("aria-haspopup", "menu");
+  await expect(pngBtn).toHaveAttribute("aria-expanded", "false");
+  await pngBtn.click();
+  await expect(pngBtn).toHaveAttribute("aria-expanded", "true");
+
+  const menu = firstCard.getByRole("menu");
+  await expect(menu).toBeVisible();
+  const menuItems = menu.getByRole("menuitem");
+  await expect(menuItems).toHaveCount(5);
+  await expect(menuItems.nth(0)).toHaveText("Original (768 × 512)");
+  await expect(menuItems.nth(1)).toHaveText("HD 720p (1280 × 853)");
+  await expect(menuItems.nth(2)).toHaveText("Full HD 1080p (1920 × 1280)");
+  await expect(menuItems.nth(3)).toHaveText("2K QHD (2560 × 1707)");
+  await expect(menuItems.nth(4)).toHaveText("4K UHD (3840 × 2560)");
+
+  // Close on Escape and re-open.
+  await page.keyboard.press("Escape");
+  await expect(pngBtn).toHaveAttribute("aria-expanded", "false");
+  await expect(menu).toBeHidden();
+
+  // Re-open and close on outside click.
+  await pngBtn.click();
+  await expect(menu).toBeVisible();
+  await page.locator("h1").click();
+  await expect(pngBtn).toHaveAttribute("aria-expanded", "false");
+  await expect(menu).toBeHidden();
+
+  // Open again and select 4K UHD (3840 × 2560).
+  await pngBtn.click();
+  const uhdOption = firstCard.getByRole("menuitem", { name: /4K UHD \(3840 × 2560\)/i });
   const [uhdDownload] = await Promise.all([
     page.waitForEvent("download"),
-    pngBtn.click(),
+    uhdOption.click(),
   ]);
+  await expect(pngBtn).toHaveAttribute("aria-expanded", "false");
   expect(uhdDownload.suggestedFilename()).toContain("3840x2560");
   const uhdPath = await uhdDownload.path();
   expect(uhdPath).toBeTruthy();
   const uhdBytes = fs.readFileSync(uhdPath!);
   expect(parsePngDimensions(uhdBytes)).toEqual({ width: 3840, height: 2560 });
+
+  // Verify menu fits cleanly inside card at 320px mobile width with >= 44px option buttons.
+  await page.setViewportSize({ width: 320, height: 568 });
+  await pngBtn.click();
+  await expect(menu).toBeVisible();
+  const mobileMenuMetrics = await page.evaluate(() => {
+    const docOverflow = document.documentElement.scrollWidth - window.innerWidth;
+    const card = document.querySelector(".gallery-card");
+    const menuEl = document.querySelector(".png-quality-menu");
+    const options = Array.from(document.querySelectorAll(".png-quality-option"));
+    if (!card || !menuEl) return null;
+    const cardRect = card.getBoundingClientRect();
+    const menuRect = menuEl.getBoundingClientRect();
+    const optionHeights = options.map((el) => el.getBoundingClientRect().height);
+    const optionRights = options.map((el) => el.getBoundingClientRect().right);
+    return {
+      docOverflow,
+      cardLeft: cardRect.left,
+      cardRight: cardRect.right,
+      menuLeft: menuRect.left,
+      menuRight: menuRect.right,
+      minOptionHeight: Math.min(...optionHeights),
+      maxOptionRight: Math.max(...optionRights),
+    };
+  });
+  expect(mobileMenuMetrics).not.toBeNull();
+  expect(mobileMenuMetrics!.docOverflow).toBeLessThanOrEqual(1);
+  expect(mobileMenuMetrics!.menuLeft).toBeGreaterThanOrEqual(mobileMenuMetrics!.cardLeft - 1);
+  expect(mobileMenuMetrics!.menuRight).toBeLessThanOrEqual(mobileMenuMetrics!.cardRight + 1);
+  expect(mobileMenuMetrics!.maxOptionRight).toBeLessThanOrEqual(mobileMenuMetrics!.cardRight + 1);
+  expect(mobileMenuMetrics!.minOptionHeight).toBeGreaterThanOrEqual(44);
+  await page.keyboard.press("Escape");
 
   expect(pageErrors).toEqual([]);
 });
