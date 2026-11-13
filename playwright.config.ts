@@ -20,12 +20,16 @@ export default defineConfig({
   use: {
     baseURL,
     acceptDownloads: true,
-    trace: "on-first-retry",
+    trace: "retain-on-failure",
   },
   projects: [
     {
       name: "chromium",
       use: { ...devices["Desktop Chrome"] },
+    },
+    {
+      name: "mobile-webkit",
+      use: { ...devices["iPhone 15"] },
     },
   ],
   webServer: process.env.PLAYWRIGHT_BASE_URL

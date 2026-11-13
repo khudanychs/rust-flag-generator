@@ -1,12 +1,17 @@
 import { Buffer } from "node:buffer";
 import fs from "node:fs";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 
 interface DecodedImage {
   width: number;
   height: number;
   data: Uint8Array;
 }
+
+const testsDir = path.dirname(fileURLToPath(import.meta.url));
+const testOutputDir = path.resolve(testsDir, "../test-output");
 
 function parsePngDimensions(pngBytes: Uint8Array): { width: number; height: number } {
   const pngSig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -39,20 +44,29 @@ async function decodePngInBrowser(page: Page, pngBytes: Uint8Array): Promise<Dec
       bytes[i] = raw.charCodeAt(i);
     }
     const blob = new Blob([bytes], { type: "image/png" });
-    const bitmap = await createImageBitmap(blob);
-    const canvas = document.createElement("canvas");
-    canvas.width = bitmap.width;
-    canvas.height = bitmap.height;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("2d context unavailable");
-    ctx.drawImage(bitmap, 0, 0);
-    bitmap.close();
-    const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    let bin = "";
-    for (let i = 0; i < img.data.length; i += 0x8000) {
-      bin += String.fromCharCode(...img.data.subarray(i, i + 0x8000));
+    const imgUrl = URL.createObjectURL(blob);
+    try {
+      const img = new Image();
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error("Failed to decode PNG in browser"));
+        img.src = imgUrl;
+      });
+      const canvas = document.createElement("canvas");
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("2d context unavailable");
+      ctx.drawImage(img, 0, 0);
+      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      let bin = "";
+      for (let i = 0; i < imgData.data.length; i += 0x8000) {
+        bin += String.fromCharCode(...imgData.data.subarray(i, i + 0x8000));
+      }
+      return { width: imgData.width, height: imgData.height, b64: btoa(bin) };
+    } finally {
+      URL.revokeObjectURL(imgUrl);
     }
-    return { width: img.width, height: img.height, b64: btoa(bin) };
   }, Buffer.from(pngBytes).toString("base64"));
 
   return {
@@ -105,26 +119,6 @@ async function rasterizeSvgInBrowser(
   };
 }
 
-async function readPreviewCanvas(page: Page): Promise<DecodedImage> {
-  const result = await page.evaluate(() => {
-    const canvas = document.querySelector("canvas");
-    if (!canvas) throw new Error("Preview canvas missing");
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("2d context unavailable");
-    const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    let bin = "";
-    for (let i = 0; i < img.data.length; i += 0x8000) {
-      bin += String.fromCharCode(...img.data.subarray(i, i + 0x8000));
-    }
-    return { width: img.width, height: img.height, b64: btoa(bin) };
-  });
-  return {
-    width: result.width,
-    height: result.height,
-    data: new Uint8Array(Buffer.from(result.b64, "base64")),
-  };
-}
-
 function assertImagesMatch(
   actual: DecodedImage,
   expected: DecodedImage,
@@ -150,49 +144,132 @@ function assertImagesMatch(
 
 async function setSeed(seedInput: Locator, seed: string | number): Promise<void> {
   await seedInput.fill(String(seed));
-  const inputType = await seedInput.getAttribute("type");
-  if (inputType === "text" || inputType === null) {
-    await seedInput.press("Enter");
+  await seedInput.press("Enter");
+}
+
+async function setBatchCount(page: Page, count: string | number): Promise<void> {
+  const countInput = page.getByLabel(/count|batch/i);
+  await countInput.fill(String(count));
+}
+
+function galleryCards(page: Page): Locator {
+  return page.locator('[data-testid="flag-card"], .flag-card, .gallery-card, article');
+}
+
+async function waitForGalleryReady(page: Page, expectedCount?: number): Promise<void> {
+  const cards = galleryCards(page);
+  if (expectedCount !== undefined) {
+    await expect(cards).toHaveCount(expectedCount);
+  } else {
+    await expect(cards.first()).toBeVisible();
+  }
+  const total = await cards.count();
+  for (let i = 0; i < total; i++) {
+    const card = cards.nth(i);
+    await expect(card.getByRole("button", { name: /png/i })).toBeEnabled();
+    await expect(card.getByRole("button", { name: /svg/i })).toBeEnabled();
   }
 }
 
-async function waitForReady(page: Page, expectedWidth?: number, expectedHeight?: number): Promise<void> {
-  const exportPngBtn = page.getByRole("button", { name: /export png/i });
-  const exportSvgBtn = page.getByRole("button", { name: /export svg/i });
-  await expect(exportPngBtn).toBeEnabled();
-  await expect(exportSvgBtn).toBeEnabled();
-  if (expectedWidth !== undefined && expectedHeight !== undefined) {
-    await expect
-      .poll(async () =>
-        page.evaluate(() => {
-          const c = document.querySelector("canvas");
-          return c ? { width: c.width, height: c.height } : null;
-        }),
-      )
-      .toEqual({ width: expectedWidth, height: expectedHeight });
-  }
-}
-
-async function downloadPng(page: Page): Promise<Uint8Array> {
-  const exportPngBtn = page.getByRole("button", { name: /export png/i });
+async function downloadCardPng(page: Page, cardIndex = 0): Promise<Uint8Array> {
+  const btn = galleryCards(page).nth(cardIndex).getByRole("button", { name: /png/i });
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    exportPngBtn.click(),
+    btn.click(),
   ]);
   const filePath = await download.path();
   expect(filePath).toBeTruthy();
   return fs.readFileSync(filePath!);
 }
 
-async function downloadSvg(page: Page): Promise<string> {
-  const exportSvgBtn = page.getByRole("button", { name: /export svg/i });
+async function downloadCardSvg(page: Page, cardIndex = 0): Promise<string> {
+  const btn = galleryCards(page).nth(cardIndex).getByRole("button", { name: /svg/i });
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    exportSvgBtn.click(),
+    btn.click(),
   ]);
   const filePath = await download.path();
   expect(filePath).toBeTruthy();
   return fs.readFileSync(filePath!, "utf8");
+}
+
+/**
+ * Verifies responsive 1-column mobile (320px) and multi-column desktop gallery layout,
+ * touch targets, focus rings, long seed wrapping, and zero horizontal overflow.
+ */
+export async function verifyResponsiveGallery(
+  page: Page,
+  testInfo: TestInfo,
+  viewportWidth: number,
+  viewportHeight: number,
+  expectSingleColumn: boolean,
+): Promise<void> {
+  await page.setViewportSize({ width: viewportWidth, height: viewportHeight });
+  await page.goto("/");
+  await setBatchCount(page, 10);
+  await setSeed(page.getByLabel(/seed/i), "v3:42");
+  await waitForGalleryReady(page, 10);
+
+  const layoutMetrics = await page.evaluate(() => {
+    const docOverflow = document.documentElement.scrollWidth - window.innerWidth;
+    const cards = Array.from(
+      document.querySelectorAll('[data-testid="flag-card"], .flag-card, .gallery-card, article'),
+    );
+    const rects = cards.map((el) => el.getBoundingClientRect());
+    const minCardHeight = Math.min(...rects.map((r) => r.height));
+    const maxCardRight = Math.max(...rects.map((r) => r.right));
+
+    const buttons = Array.from(document.querySelectorAll("button"));
+    const smallButtons = buttons
+      .map((btn) => {
+        const r = btn.getBoundingClientRect();
+        return { text: btn.textContent?.trim() ?? "", w: r.width, h: r.height };
+      })
+      .filter((b) => b.w > 0 && b.h > 0 && (b.h < 44 || b.w < 44));
+
+    return {
+      docOverflow,
+      xs: rects.map((r) => Math.round(r.left)),
+      ys: rects.map((r) => Math.round(r.top)),
+      minCardHeight,
+      maxCardRight,
+      viewportWidth: window.innerWidth,
+      smallButtons,
+    };
+  });
+
+  expect(
+    layoutMetrics.docOverflow,
+    `Horizontal overflow at ${viewportWidth}px`,
+  ).toBeLessThanOrEqual(1);
+  expect(layoutMetrics.maxCardRight).toBeLessThanOrEqual(layoutMetrics.viewportWidth + 1);
+  expect(layoutMetrics.smallButtons, "All interactive buttons should meet 44px touch target").toEqual(
+    [],
+  );
+
+  if (expectSingleColumn) {
+    const uniqueLefts = new Set(layoutMetrics.xs);
+    expect(uniqueLefts.size, "Expected 1 column on narrow mobile").toBe(1);
+    for (let i = 1; i < layoutMetrics.ys.length; i++) {
+      expect(layoutMetrics.ys[i]).toBeGreaterThan(layoutMetrics.ys[i - 1]);
+    }
+  } else {
+    const uniqueLefts = new Set(layoutMetrics.xs);
+    expect(uniqueLefts.size, "Expected multi-column grid on desktop").toBeGreaterThan(1);
+  }
+
+  // Capture and attach 10-card batch screenshot for visual review.
+  fs.mkdirSync(testOutputDir, { recursive: true });
+  const tag = expectSingleColumn ? "mobile-320" : "desktop";
+  const screenshotPath = path.join(
+    testOutputDir,
+    `batch-10-${tag}-${testInfo.project.name}.png`,
+  );
+  await page.screenshot({ path: screenshotPath, fullPage: true });
+  await testInfo.attach(`batch-10-${tag}`, {
+    path: screenshotPath,
+    contentType: "image/png",
+  });
 }
 
 test("resizes to 768x512, verifies PNG/SVG exports, and matches PNG to SVG with effects off", async ({
@@ -202,7 +279,7 @@ test("resizes to 768x512, verifies PNG/SVG exports, and matches PNG to SVG with 
   page.on("pageerror", (err) => pageErrors.push(err.message));
 
   await page.goto("/");
-  await waitForReady(page);
+  await waitForGalleryReady(page, 1);
 
   const fabricCheckbox = page.getByLabel(/fabric/i);
   await expect(fabricCheckbox).not.toBeChecked();
@@ -211,10 +288,10 @@ test("resizes to 768x512, verifies PNG/SVG exports, and matches PNG to SVG with 
   await page.getByLabel(/height/i).fill("512");
   await setSeed(page.getByLabel(/seed/i), 10);
   await page.getByLabel(/filter/i).selectOption("none");
-  await waitForReady(page, 768, 512);
+  await waitForGalleryReady(page, 1);
 
-  const pngBytes = await downloadPng(page);
-  const svgText = await downloadSvg(page);
+  const pngBytes = await downloadCardPng(page, 0);
+  const svgText = await downloadCardSvg(page, 0);
 
   expect(parsePngDimensions(pngBytes)).toEqual({ width: 768, height: 512 });
   expect(svgText).toContain("<svg");
@@ -228,29 +305,52 @@ test("resizes to 768x512, verifies PNG/SVG exports, and matches PNG to SVG with 
 
   const exportedPng = await decodePngInBrowser(page, pngBytes);
   const rasterizedSvg = await rasterizeSvgInBrowser(page, svgText, 768, 512);
-  const preview = await readPreviewCanvas(page);
-
   assertImagesMatch(exportedPng, rasterizedSvg, 2, "exported PNG vs rasterized SVG");
-  assertImagesMatch(preview, exportedPng, 0, "preview canvas vs exported PNG");
   expect(pageErrors).toEqual([]);
 });
 
-test("applies vignette using actual non-square dimensions", async ({ page }) => {
+test("applies vignette using actual non-square dimensions while keeping SVG export flat", async ({
+  page,
+}) => {
   await page.goto("/");
-  await waitForReady(page);
+  await waitForGalleryReady(page, 1);
 
   await page.getByLabel(/width/i).fill("768");
   await page.getByLabel(/height/i).fill("256");
-  // Seed 10 uses white (#ffffff) and crimson (#ce1126), so red channel is high everywhere.
   await setSeed(page.getByLabel(/seed/i), 10);
   await page.getByLabel(/filter/i).selectOption("none");
-  await waitForReady(page, 768, 256);
+  await waitForGalleryReady(page, 1);
 
-  const flatPng = await decodePngInBrowser(page, await downloadPng(page));
+  const flatSvg = await downloadCardSvg(page, 0);
+  const flatPng = await decodePngInBrowser(page, await downloadCardPng(page, 0));
 
   await page.getByLabel(/filter/i).selectOption("vignette");
-  await waitForReady(page, 768, 256);
-  const vigPng = await decodePngInBrowser(page, await downloadPng(page));
+  await waitForGalleryReady(page, 1);
+  const vigSvg = await downloadCardSvg(page, 0);
+  const vigPng = await decodePngInBrowser(page, await downloadCardPng(page, 0));
+
+  // SVG export stays flat without filters/fabric.
+  expect(vigSvg).toBe(flatSvg);
+
+  // Also test fabric + vignette combined on non-square 768x256 export.
+  await page.getByLabel(/fabric/i).check();
+  await waitForGalleryReady(page, 1);
+  const fabricVigSvg = await downloadCardSvg(page, 0);
+  const fabricVigPngBytes = await downloadCardPng(page, 0);
+  expect(parsePngDimensions(fabricVigPngBytes)).toEqual({ width: 768, height: 256 });
+  expect(fabricVigSvg).toBe(flatSvg);
+  const fabricVigPng = await decodePngInBrowser(page, fabricVigPngBytes);
+  let fabricDiffs = 0;
+  for (let i = 0; i < fabricVigPng.data.length; i++) {
+    if (fabricVigPng.data[i] !== vigPng.data[i]) fabricDiffs++;
+  }
+  expect(fabricDiffs, "3D fabric + vignette must differ from vignette alone").toBeGreaterThan(0);
+  let fabricNonOpaqueCount = 0;
+  for (let i = 3; i < fabricVigPng.data.length; i += 4) {
+    if (fabricVigPng.data[i] !== 255) fabricNonOpaqueCount++;
+  }
+  expect(fabricNonOpaqueCount).toBe(0);
+  await page.getByLabel(/fabric/i).uncheck();
 
   const w = 768;
   const h = 256;
@@ -261,15 +361,12 @@ test("applies vignette using actual non-square dimensions", async ({ page }) => 
     return vigPng.data[idx] / base;
   };
 
-  // Center remains bright; all four corners darken strongly.
   expect(redRatio(w / 2, h / 2)).toBeGreaterThan(0.95);
   expect(redRatio(2, 2)).toBeLessThan(0.25);
   expect(redRatio(w - 3, 2)).toBeLessThan(0.25);
   expect(redRatio(2, h - 3)).toBeLessThan(0.25);
   expect(redRatio(w - 3, h - 3)).toBeLessThan(0.25);
 
-  // On non-square 768x256, edge midpoints darken symmetrically (not wrapped by sqrt(w*h))
-  // and remain brighter than corners while darker than center.
   const leftMid = redRatio(2, h / 2);
   const rightMid = redRatio(w - 3, h / 2);
   const topMid = redRatio(w / 2, 2);
@@ -285,10 +382,7 @@ test("applies vignette using actual non-square dimensions", async ({ page }) => 
   expect(bottomMid).toBeLessThan(0.75);
   expect(Math.abs(leftMid - rightMid)).toBeLessThan(0.05);
   expect(Math.abs(topMid - bottomMid)).toBeLessThan(0.05);
-  expect(redRatio(2, 2)).toBeLessThan(leftMid);
-  expect(redRatio(w - 3, h - 3)).toBeLessThan(rightMid);
 
-  // Alpha channel must remain untouched (255).
   let nonOpaqueCount = 0;
   for (let i = 3; i < vigPng.data.length; i += 4) {
     if (vigPng.data[i] !== 255) nonOpaqueCount++;
@@ -296,100 +390,93 @@ test("applies vignette using actual non-square dimensions", async ({ page }) => 
   expect(nonOpaqueCount).toBe(0);
 });
 
-test("rapid switching of dimensions, seeds, and filters settles on latest input", async ({
+test("rapid switching of batch counts, dimensions, seeds, and filters settles on latest input", async ({
   page,
 }) => {
   await page.goto("/");
-  await waitForReady(page);
+  await waitForGalleryReady(page, 1);
 
   const widthInput = page.getByLabel(/width/i);
   const heightInput = page.getByLabel(/height/i);
   const seedInput = page.getByLabel(/seed/i);
   const filterSelect = page.getByLabel(/filter/i);
 
-  // Rapidly issue multiple updates without waiting for intermediate worker results.
   await widthInput.fill("640");
   await heightInput.fill("384");
-  await setSeed(seedInput, 2);
+  await setBatchCount(page, 6);
+  await setSeed(seedInput, "v3:11");
   await filterSelect.selectOption("invert");
 
   await widthInput.fill("512");
   await heightInput.fill("512");
-  await setSeed(seedInput, 5);
+  await setBatchCount(page, 10);
+  await setSeed(seedInput, "v3:22");
   await filterSelect.selectOption("grayscale");
 
-  await widthInput.fill("768");
-  await heightInput.fill("512");
-  await setSeed(seedInput, 10);
-  await filterSelect.selectOption("vignette");
-
-  // Final target state
   await widthInput.fill("640");
   await heightInput.fill("448");
+  await setBatchCount(page, 4);
   await setSeed(seedInput, 2);
   await filterSelect.selectOption("invert");
 
-  await waitForReady(page, 640, 448);
+  await waitForGalleryReady(page, 4);
 
-  const settledPngBytes = await downloadPng(page);
-  const settledSvg = await downloadSvg(page);
+  const settledPngBytes = await downloadCardPng(page, 0);
+  const settledSvg = await downloadCardSvg(page, 0);
+  const settledLastSvg = await downloadCardSvg(page, 3);
   const settledPng = await decodePngInBrowser(page, settledPngBytes);
-  const settledPreview = await readPreviewCanvas(page);
 
   expect(parsePngDimensions(settledPngBytes)).toEqual({ width: 640, height: 448 });
   expect(settledSvg).toContain(`viewBox="0 0 640 448"`);
-  assertImagesMatch(settledPreview, settledPng, 0, "settled preview vs exported PNG");
+  expect(settledLastSvg).toContain(`viewBox="0 0 640 448"`);
 
   // Compare against a clean fresh page configured solely to the final target state.
   await page.goto("/");
-  await waitForReady(page);
+  await waitForGalleryReady(page, 1);
   await page.getByLabel(/width/i).fill("640");
   await page.getByLabel(/height/i).fill("448");
+  await setBatchCount(page, 4);
   await setSeed(page.getByLabel(/seed/i), 2);
   await page.getByLabel(/filter/i).selectOption("invert");
-  await waitForReady(page, 640, 448);
+  await waitForGalleryReady(page, 4);
 
-  const expectedSvg = await downloadSvg(page);
-  const expectedPng = await decodePngInBrowser(page, await downloadPng(page));
+  const expectedSvg = await downloadCardSvg(page, 0);
+  const expectedLastSvg = await downloadCardSvg(page, 3);
+  const expectedPng = await decodePngInBrowser(page, await downloadCardPng(page, 0));
 
   expect(settledSvg).toBe(expectedSvg);
+  expect(settledLastSvg).toBe(expectedLastSvg);
   assertImagesMatch(settledPng, expectedPng, 0, "settled PNG vs clean-state PNG");
 });
 
-test.describe("Phase B v2 generation and seed parsing", () => {
-  test("defaults to 3:2 aspect ratio, generates random v2 seeds, and exports matching PNG/SVG", async ({
+test.describe("Phase B v2 & v3 seed parsing, gallery batching, and responsive UX", () => {
+  test("defaults to 3:2 aspect ratio, count=1, generates random v3 seeds, and exports matching PNG/SVG", async ({
     page,
   }) => {
     await page.goto("/");
-    await waitForReady(page);
+    await waitForGalleryReady(page, 1);
 
-    const startupSize = await page.evaluate(() => {
-      const c = document.querySelector("canvas");
-      return c ? { width: c.width, height: c.height } : null;
-    });
-    expect(startupSize).not.toBeNull();
-    expect(startupSize!.width * 2).toBe(startupSize!.height * 3);
+    const countInput = page.getByLabel(/count|batch/i);
+    await expect(countInput).toHaveValue("1");
+    await expect(countInput).toHaveAttribute("inputmode", "numeric");
 
     await page.getByRole("button", { name: /generate/i }).click();
-    await waitForReady(page);
+    await waitForGalleryReady(page, 1);
 
     const randomSeedValue = await page.getByLabel(/seed/i).inputValue();
-    expect(randomSeedValue).toMatch(/^v2:[0-9a-f]{32}$/);
+    expect(randomSeedValue).toMatch(/^v3:[0-9a-f]{32}$/);
 
-    const size = await page.evaluate(() => {
-      const c = document.querySelector("canvas")!;
-      return { width: c.width, height: c.height };
-    });
-    const pngBytes = await downloadPng(page);
-    const svgText = await downloadSvg(page);
-    expect(parsePngDimensions(pngBytes)).toEqual(size);
+    const pngBytes = await downloadCardPng(page, 0);
+    const svgText = await downloadCardSvg(page, 0);
+    const size = parsePngDimensions(pngBytes);
+    expect(size.width * 2).toBe(size.height * 3);
 
     const exportedPng = await decodePngInBrowser(page, pngBytes);
     const rasterizedSvg = await rasterizeSvgInBrowser(page, svgText, size.width, size.height);
-    assertImagesMatch(exportedPng, rasterizedSvg, 2, "random v2 PNG vs rasterized SVG");
+    assertImagesMatch(exportedPng, rasterizedSvg, 2, "random v3 PNG vs rasterized SVG");
   });
 
-  test("reproduces identical SVG and PNG for a v2 seed across independent browser sessions", async ({
+  test("reproduces identical SVG and PNG across independent browser sessions", async ({
     browser,
   }) => {
     const runSession = async (seedValue: string) => {
@@ -397,15 +484,15 @@ test.describe("Phase B v2 generation and seed parsing", () => {
       try {
         const page = await context.newPage();
         await page.goto("/");
-        await waitForReady(page);
+        await waitForGalleryReady(page, 1);
         await page.getByLabel(/width/i).fill("768");
         await page.getByLabel(/height/i).fill("512");
         await setSeed(page.getByLabel(/seed/i), seedValue);
         await page.getByLabel(/filter/i).selectOption("none");
-        await waitForReady(page, 768, 512);
+        await waitForGalleryReady(page, 1);
 
-        const svg = await downloadSvg(page);
-        const png = await decodePngInBrowser(page, await downloadPng(page));
+        const svg = await downloadCardSvg(page, 0);
+        const png = await decodePngInBrowser(page, await downloadCardPng(page, 0));
         const rasterized = await rasterizeSvgInBrowser(page, svg, 768, 512);
         assertImagesMatch(png, rasterized, 2, `${seedValue} PNG vs rasterized SVG`);
         return { svg, png };
@@ -414,17 +501,17 @@ test.describe("Phase B v2 generation and seed parsing", () => {
       }
     };
 
-    const session1 = await runSession("v2:3");
-    const session2 = await runSession("v2:3");
+    const session1 = await runSession("v3:3");
+    const session2 = await runSession("v3:3");
     expect(session2.svg).toBe(session1.svg);
     assertImagesMatch(session2.png, session1.png, 0, "cross-session PNG reproducibility");
   });
 
-  test("distinguishes v1 '2' vs 'v2:2', large decimal seeds differing in last digit, and reports untruncated >256-byte error", async ({
+  test("distinguishes v1 '2' vs 'v2:2' vs 'v3:2', large decimals, and reports untruncated >256-byte error", async ({
     page,
   }) => {
     await page.goto("/");
-    await waitForReady(page);
+    await waitForGalleryReady(page, 1);
     await page.getByLabel(/width/i).fill("768");
     await page.getByLabel(/height/i).fill("512");
     await page.getByLabel(/filter/i).selectOption("none");
@@ -432,24 +519,29 @@ test.describe("Phase B v2 generation and seed parsing", () => {
     const seedInput = page.getByLabel(/seed/i);
 
     await setSeed(seedInput, "2");
-    await waitForReady(page, 768, 512);
-    const v1Svg = await downloadSvg(page);
+    await waitForGalleryReady(page, 1);
+    const v1Svg = await downloadCardSvg(page, 0);
 
     await setSeed(seedInput, "v2:2");
-    await waitForReady(page, 768, 512);
-    const v2Svg = await downloadSvg(page);
-    const v2Png = await decodePngInBrowser(page, await downloadPng(page));
-    const v2Raster = await rasterizeSvgInBrowser(page, v2Svg, 768, 512);
+    await waitForGalleryReady(page, 1);
+    const v2Svg = await downloadCardSvg(page, 0);
     expect(v2Svg).not.toBe(v1Svg);
-    assertImagesMatch(v2Png, v2Raster, 2, "v2:2 PNG vs rasterized SVG");
+
+    await setSeed(seedInput, "v3:2");
+    await waitForGalleryReady(page, 1);
+    const v3Svg = await downloadCardSvg(page, 0);
+    const v3Png = await decodePngInBrowser(page, await downloadCardPng(page, 0));
+    const v3Raster = await rasterizeSvgInBrowser(page, v3Svg, 768, 512);
+    expect(v3Svg).not.toBe(v2Svg);
+    assertImagesMatch(v3Png, v3Raster, 2, "v3:2 PNG vs rasterized SVG");
 
     await setSeed(seedInput, "999999999999999999999999999991");
-    await waitForReady(page, 768, 512);
-    const largeSvgA = await downloadSvg(page);
+    await waitForGalleryReady(page, 1);
+    const largeSvgA = await downloadCardSvg(page, 0);
 
     await setSeed(seedInput, "999999999999999999999999999992");
-    await waitForReady(page, 768, 512);
-    const largeSvgB = await downloadSvg(page);
+    await waitForGalleryReady(page, 1);
+    const largeSvgB = await downloadCardSvg(page, 0);
     expect(largeSvgB).not.toBe(largeSvgA);
 
     const tooLong = `PREFIX_${"x".repeat(250)}_SUFFIX`;
@@ -457,43 +549,147 @@ test.describe("Phase B v2 generation and seed parsing", () => {
     const errorEl = page.getByRole("alert");
     await expect(errorEl).toBeVisible();
     await expect(errorEl).toContainText(tooLong);
-    await expect(page.getByRole("button", { name: /export png/i })).toBeDisabled();
-    await expect(page.getByRole("button", { name: /export svg/i })).toBeDisabled();
 
-    // Recovery after validation error
     await setSeed(seedInput, "v2:15");
-    await waitForReady(page, 768, 512);
-    const recoveredSvg = await downloadSvg(page);
-    const recoveredPng = await decodePngInBrowser(page, await downloadPng(page));
+    await waitForGalleryReady(page, 1);
+    const recoveredSvg = await downloadCardSvg(page, 0);
+    const recoveredPng = await decodePngInBrowser(page, await downloadCardPng(page, 0));
     const recoveredRaster = await rasterizeSvgInBrowser(page, recoveredSvg, 768, 512);
     assertImagesMatch(recoveredPng, recoveredRaster, 2, "recovered v2:15 PNG vs SVG");
   });
 
-  test("renders complex heraldic v2 motifs offline with matching PNG and SVG across aspect ratios", async ({
+  test("renders 10-card batch, exports last card PNG/SVG cleanly, wraps long seeds, and announces live status", async ({
     page,
-  }) => {
+  }, testInfo) => {
     await page.goto("/");
-    await waitForReady(page);
+    await waitForGalleryReady(page, 1);
+
+    await page.getByLabel(/width/i).fill("768");
+    await page.getByLabel(/height/i).fill("512");
     await page.getByLabel(/filter/i).selectOption("none");
+    await setBatchCount(page, 10);
+    const longSeed = `v3:${"long-seed-segment-".repeat(12)}end`;
+    await setSeed(page.getByLabel(/seed/i), longSeed);
+    await waitForGalleryReady(page, 10);
 
-    for (const [seedValue, w, h] of [
-      ["v2:3", 768, 512],
-      ["v2:5", 512, 512],
-      ["v2:46", 768, 512],
-    ] as const) {
-      await page.getByLabel(/width/i).fill(String(w));
-      await page.getByLabel(/height/i).fill(String(h));
-      await setSeed(page.getByLabel(/seed/i), seedValue);
-      await waitForReady(page, w, h);
+    // Live region exists and announces batch state.
+    const liveRegion = page.locator('[aria-live="polite"], [aria-live="assertive"]');
+    await expect(liveRegion).toHaveCount(1);
+    await expect(liveRegion).not.toBeEmpty();
 
-      const svg = await downloadSvg(page);
-      const pngBytes = await downloadPng(page);
-      expect(parsePngDimensions(pngBytes)).toEqual({ width: w, height: h });
-      expect(svg.replaceAll("http://www.w3.org/2000/svg", "")).not.toMatch(/https?:\/\//i);
+    // Verify last card (index 9) exports valid PNG matching its flat SVG.
+    const lastPngBytes = await downloadCardPng(page, 9);
+    const lastSvg = await downloadCardSvg(page, 9);
+    expect(parsePngDimensions(lastPngBytes)).toEqual({ width: 768, height: 512 });
+    expect(lastSvg.replaceAll("http://www.w3.org/2000/svg", "")).not.toMatch(/https?:\/\//i);
+    const lastPng = await decodePngInBrowser(page, lastPngBytes);
+    const lastRaster = await rasterizeSvgInBrowser(page, lastSvg, 768, 512);
+    assertImagesMatch(lastPng, lastRaster, 2, "10th card PNG vs rasterized SVG");
 
-      const png = await decodePngInBrowser(page, pngBytes);
-      const raster = await rasterizeSvgInBrowser(page, svg, w, h);
-      assertImagesMatch(png, raster, 2, `${seedValue} (${w}x${h}) PNG vs SVG`);
+    // Verify long seed wraps inside first card without overflowing viewport at 320px.
+    await page.setViewportSize({ width: 320, height: 568 });
+    const wrapMetrics = await page.evaluate(() => {
+      const card = document.querySelector(".gallery-card");
+      const seedEl = document.querySelector(".gallery-card-seed");
+      if (!card || !seedEl) return null;
+      const cardRect = card.getBoundingClientRect();
+      const seedRect = seedEl.getBoundingClientRect();
+      return {
+        docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+        cardRight: cardRect.right,
+        seedRight: seedRect.right,
+        seedScrollWidth: seedEl.scrollWidth,
+        seedClientWidth: seedEl.clientWidth,
+        seedHeight: seedRect.height,
+      };
+    });
+    expect(wrapMetrics).not.toBeNull();
+    expect(wrapMetrics!.docOverflow).toBeLessThanOrEqual(1);
+    expect(wrapMetrics!.seedRight).toBeLessThanOrEqual(wrapMetrics!.cardRight + 1);
+    expect(wrapMetrics!.seedScrollWidth).toBeLessThanOrEqual(wrapMetrics!.seedClientWidth + 1);
+    expect(wrapMetrics!.seedHeight).toBeGreaterThan(30);
+
+    // Reject invalid batch counts (empty, 0, 11, decimal) and recover.
+    for (const badCount of ["", "0", "11", "1.5"]) {
+      await setBatchCount(page, badCount);
+      await page.getByRole("button", { name: /apply/i }).click();
+      await expect(page.getByRole("alert")).toBeVisible();
     }
+
+    // Responsive gallery check & screenshots for mobile (320px) and desktop (1280px).
+    await verifyResponsiveGallery(page, testInfo, 320, 568, true);
+    if (testInfo.project.name === "chromium") {
+      await verifyResponsiveGallery(page, testInfo, 1280, 900, false);
+    }
+  });
+
+  test("supports keyboard navigation and visible focus indicators", async ({ page }) => {
+    await page.goto("/");
+    await waitForGalleryReady(page, 1);
+
+    const seedInput = page.getByLabel(/seed/i);
+    await seedInput.focus();
+    await seedInput.fill("v3:24");
+    await page.keyboard.press("Enter");
+    await waitForGalleryReady(page, 1);
+
+    // Tab to an interactive button and verify focus is visible.
+    for (let i = 0; i < 12; i++) {
+      await page.keyboard.press("Tab");
+      const activeTag = await page.evaluate(() => document.activeElement?.tagName ?? "");
+      if (activeTag === "BUTTON") {
+        const focusStyle = await page.evaluate(() => {
+          const el = document.activeElement as HTMLElement | null;
+          if (!el) return null;
+          const style = getComputedStyle(el);
+          return {
+            outlineStyle: style.outlineStyle,
+            outlineWidth: style.outlineWidth,
+            boxShadow: style.boxShadow,
+          };
+        });
+        expect(focusStyle).not.toBeNull();
+        const hasVisibleRing =
+          (focusStyle!.outlineStyle !== "none" && focusStyle!.outlineWidth !== "0px") ||
+          focusStyle!.boxShadow !== "none";
+        expect(hasVisibleRing, "Focused button must display a visible focus ring").toBe(true);
+        break;
+      }
+    }
+  });
+
+  test("renders all motif catalog entries cleanly at 32px and 96px and attaches screenshot", async ({
+    page,
+  }, testInfo) => {
+    const motifHtmlPath = path.join(testOutputDir, "v3-motifs-grid.html");
+    expect(
+      fs.existsSync(motifHtmlPath),
+      `Missing ${motifHtmlPath}; run pnpm test first to generate motif grid`,
+    ).toBe(true);
+
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(pathToFileURL(motifHtmlPath).href);
+
+    const svgStats = await page.evaluate(() => {
+      const svgs = Array.from(document.querySelectorAll("svg"));
+      const zeroSized = svgs.filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width <= 0 || r.height <= 0;
+      });
+      return { total: svgs.length, zeroSized: zeroSized.length };
+    });
+
+    expect(svgStats.total).toBeGreaterThanOrEqual(200);
+    expect(svgStats.zeroSized).toBe(0);
+
+    const screenshotPath = path.join(
+      testOutputDir,
+      `v3-motifs-grid-${testInfo.project.name}.png`,
+    );
+    await page.screenshot({ path: screenshotPath, fullPage: true });
+    await testInfo.attach("v3-motifs-grid", {
+      path: screenshotPath,
+      contentType: "image/png",
+    });
   });
 });

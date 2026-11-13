@@ -61,7 +61,8 @@ type PreviewRunState = {
 
 type JobPriority = "high" | "normal";
 
-const MAX_PREVIEW_EDGE = 384;
+const MAX_PREVIEW_EDGE = 1536;
+const MIN_PREVIEW_EDGE = 768;
 const MAX_RASTER_CONCURRENCY = 2;
 
 function createInitialBatchState(): { text: string; applied: AppliedBatch } {
@@ -83,10 +84,21 @@ function createInitialBatchState(): { text: string; applied: AppliedBatch } {
 
 function computePreviewSize(size: FlagSize): FlagSize {
   const maxEdge = Math.max(size.width, size.height);
-  if (maxEdge <= MAX_PREVIEW_EDGE) {
+  if (maxEdge <= 0) {
     return size;
   }
-  const scale = MAX_PREVIEW_EDGE / maxEdge;
+  const dpr =
+    typeof window !== "undefined"
+      ? Math.min(2, Math.max(1, window.devicePixelRatio || 1))
+      : 1;
+  const targetEdge = Math.min(
+    MAX_PREVIEW_EDGE,
+    Math.max(size.width, size.height, MIN_PREVIEW_EDGE) * dpr,
+  );
+  if (targetEdge === maxEdge) {
+    return size;
+  }
+  const scale = targetEdge / maxEdge;
   return {
     width: Math.max(1, Math.round(size.width * scale)),
     height: Math.max(1, Math.round(size.height * scale)),

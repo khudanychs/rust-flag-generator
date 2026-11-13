@@ -390,6 +390,8 @@ export async function rasterizeFlag(svg: string, size: FlagSize): Promise<ImageD
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const image = new Image();
+      image.width = size.width;
+      image.height = size.height;
       image.decoding = 'sync';
       image.onload = () => resolve(image);
       image.onerror = () => reject(new Error('Failed to load SVG into image for rasterization'));
