@@ -1,27 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import "./App.css";
+import { generateFlag } from "./flags/generate.ts";
 import { rasterizeFlag, renderFlagSvg, renderLegacyDesign } from "./flags/render.ts";
+import { createRandomSeed, parseSeed, type Seed } from "./flags/seed.ts";
+import { flagSymbols } from "./flags/symbols.ts";
 import type { FlagSize, LegacyLayout } from "./flags/types.ts";
-
-const randomSeed = () => Math.floor(Math.random() * 1_000_000);
+import type { WorkerRequest, WorkerResponse } from "./workers/flag.worker.ts";
 
 type FilterType = "none" | "grayscale" | "invert" | "vignette";
-
-type WorkerRequest =
-  | { id: number; action: "describe"; seed: number }
-  | {
-      id: number;
-      action: "effects";
-      size: FlagSize;
-      pixels: ArrayBuffer;
-      fabric: boolean;
-      filter: FilterType;
-    };
-
-type WorkerResponse =
-  | { id: number; action: "describe"; layout: LegacyLayout }
-  | { id: number; action: "effects"; pixels: ArrayBuffer }
-  | { id: number; action: "error"; message: string };
 
 type RequestPayload =
   | { action: "describe"; seed: number }
@@ -38,8 +24,15 @@ type PendingRequest = {
   reject: (err: Error) => void;
 };
 
+type AppliedSeed = {
+  seed: Seed;
+  label: string;
+  seq: number;
+};
+
 type CompletedResult = {
-  seed: number;
+  key: string;
+  seedLabel: string;
   width: number;
   height: number;
   svg: string;
@@ -50,6 +43,23 @@ type CachedRaster = {
   svg: string;
   pixels: Uint8ClampedArray;
 };
+
+function createInitialSeedState(): { text: string; applied: AppliedSeed } {
+  const text = createRandomSeed();
+  const parsed = parseSeed(text);
+  if (!parsed.ok) {
+    throw new Error(`Invalid generated random seed: ${parsed.error}`);
+  }
+  return {
+    text,
+    applied: { seed: parsed.seed, label: text, seq: 0 },
+  };
+}
+
+function safeSeedFilenamePart(label: string): string {
+  const cleaned = label.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^_+|_+$/g, "");
+  return (cleaned || "flag").slice(0, 64);
+}
 
 function triggerDownload(href: string, filename: string) {
   const a = document.createElement("a");
@@ -66,18 +76,40 @@ function App() {
   const pendingRef = useRef<Map<number, PendingRequest>>(new Map());
   const nextReqIdRef = useRef(1);
   const activeGenRef = useRef(0);
-  const layoutCacheRef = useRef<Map<number, LegacyLayout>>(new Map());
+  const v1LayoutCacheRef = useRef<Map<number, LegacyLayout>>(new Map());
   const baseRasterCacheRef = useRef<CachedRaster | null>(null);
 
-  const [width, setWidth] = useState(512);
+  const [initialSeedState] = useState(createInitialSeedState);
+  const [width, setWidth] = useState(768);
   const [height, setHeight] = useState(512);
-  const [seed, setSeed] = useState<number>(() => randomSeed());
+  const [seedText, setSeedText] = useState<string>(initialSeedState.text);
+  const [appliedSeed, setAppliedSeed] = useState<AppliedSeed>(initialSeedState.applied);
+  const [seedError, setSeedError] = useState<string | null>(null);
   const [filter, setFilter] = useState<FilterType>("none");
   const [enableFabric, setEnableFabric] = useState(false);
   const [completedResult, setCompletedResult] = useState<CompletedResult | null>(null);
-  const [processing, setProcessing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [pipelineError, setPipelineError] = useState<{ key: string; message: string } | null>(
+    null,
+  );
   const [retryToken, setRetryToken] = useState(0);
+
+  const seedKey =
+    appliedSeed.seed.version === "v1"
+      ? `v1:${appliedSeed.seed.value}`
+      : `v2:${appliedSeed.seed.value}`;
+  const currentKey = `${seedKey}|${width}x${height}|${enableFabric ? 1 : 0}|${filter}|${appliedSeed.seq}|${retryToken}`;
+
+  const activePipelineError =
+    pipelineError !== null && pipelineError.key === currentKey ? pipelineError.message : null;
+  const error = seedError ?? activePipelineError;
+  const isCurrentCompleted =
+    seedError === null &&
+    completedResult !== null &&
+    completedResult.key === currentKey &&
+    activePipelineError === null;
+  const processing =
+    seedError === null && !isCurrentCompleted && activePipelineError === null;
+  const canExport = isCurrentCompleted;
 
   const rejectAllPending = useCallback((reason: Error) => {
     for (const entry of pendingRef.current.values()) {
@@ -162,31 +194,39 @@ function App() {
   useEffect(() => {
     const gen = ++activeGenRef.current;
     let cancelled = false;
-
     const isStale = () => cancelled || activeGenRef.current !== gen;
-
-    setCompletedResult(null);
-    setProcessing(true);
-    setError(null);
+    const targetSeed = appliedSeed.seed;
+    const targetLabel = appliedSeed.label;
 
     async function runPipeline() {
-      let layout = layoutCacheRef.current.get(seed);
-      if (!layout) {
-        const descResponse = await sendWorkerRequest({ action: "describe", seed });
-        if (isStale()) return;
-        if (descResponse.action !== "describe") {
-          throw new Error(`Unexpected worker response action: ${descResponse.action}`);
-        }
-        layout = descResponse.layout;
-        layoutCacheRef.current.set(seed, layout);
-      }
-
-      const rasterKey = `${seed}:${width}x${height}`;
+      const size: FlagSize = { width, height };
+      const rasterKey = `${seedKey}:${width}x${height}`;
       let base = baseRasterCacheRef.current;
+
       if (!base || base.key !== rasterKey) {
-        const size: FlagSize = { width, height };
-        const design = renderLegacyDesign(layout, size);
-        const svg = renderFlagSvg(design);
+        let svg: string;
+        if (targetSeed.version === "v1") {
+          let layout = v1LayoutCacheRef.current.get(targetSeed.value);
+          if (!layout) {
+            const descResponse = await sendWorkerRequest({
+              action: "describe",
+              seed: targetSeed.value,
+            });
+            if (isStale()) return;
+            if (descResponse.action !== "describe") {
+              throw new Error(`Unexpected worker response action: ${descResponse.action}`);
+            }
+            layout = descResponse.layout;
+            v1LayoutCacheRef.current.set(targetSeed.value, layout);
+          }
+          const design = renderLegacyDesign(layout, size);
+          svg = renderFlagSvg(design);
+        } else {
+          const design = await generateFlag(targetSeed, size);
+          if (isStale()) return;
+          svg = renderFlagSvg(design, flagSymbols);
+        }
+
         const rasterized = await rasterizeFlag(svg, size);
         if (isStale()) return;
         base = {
@@ -202,7 +242,7 @@ function App() {
       const effectsResponse = await sendWorkerRequest(
         {
           action: "effects",
-          size: { width, height },
+          size,
           pixels: pixelCopy.buffer,
           fabric: enableFabric,
           filter,
@@ -238,37 +278,83 @@ function App() {
       );
       ctx.putImageData(output, 0, 0);
 
-      setCompletedResult({ seed, width, height, svg: base.svg });
-      setProcessing(false);
+      setPipelineError(null);
+      setCompletedResult({
+        key: currentKey,
+        seedLabel: targetLabel,
+        width,
+        height,
+        svg: base.svg,
+      });
     }
 
     runPipeline().catch((err: unknown) => {
       if (isStale()) return;
-      setCompletedResult(null);
-      setError(err instanceof Error ? err.message : String(err));
-      setProcessing(false);
+      setPipelineError({
+        key: currentKey,
+        message: err instanceof Error ? err.message : String(err),
+      });
     });
 
     return () => {
       cancelled = true;
     };
-  }, [seed, width, height, enableFabric, filter, retryToken, sendWorkerRequest]);
+  }, [
+    currentKey,
+    seedKey,
+    appliedSeed,
+    width,
+    height,
+    enableFabric,
+    filter,
+    sendWorkerRequest,
+  ]);
+
+  const applySeedString = useCallback((rawInput: string) => {
+    const parsed = parseSeed(rawInput);
+    if (!parsed.ok) {
+      setSeedError(parsed.error);
+      return;
+    }
+    setSeedError(null);
+    const label =
+      parsed.seed.version === "v1" ? String(parsed.seed.value) : parsed.seed.value;
+    setAppliedSeed((prev) => ({
+      seed: parsed.seed,
+      label,
+      seq: prev.seq + 1,
+    }));
+  }, []);
+
+  const handleSeedSubmit = useCallback(
+    (e: FormEvent<HTMLFormElement>) => {
+      e.preventDefault();
+      applySeedString(seedText);
+    },
+    [applySeedString, seedText],
+  );
 
   const generate = useCallback(() => {
-    setSeed(randomSeed());
-  }, []);
+    const next = createRandomSeed();
+    setSeedText(next);
+    applySeedString(next);
+  }, [applySeedString]);
 
   const retry = useCallback(() => {
+    if (seedError !== null) {
+      applySeedString(seedText);
+      return;
+    }
+    setPipelineError(null);
     setRetryToken((n) => n + 1);
-  }, []);
-
-  const canExport = completedResult !== null && !processing && error === null;
+  }, [seedError, applySeedString, seedText]);
 
   const exportPng = useCallback(() => {
     if (!canExport || !completedResult) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
-    triggerDownload(canvas.toDataURL("image/png"), `flag-${completedResult.seed}.png`);
+    const slug = safeSeedFilenamePart(completedResult.seedLabel);
+    triggerDownload(canvas.toDataURL("image/png"), `flag-${slug}.png`);
   }, [canExport, completedResult]);
 
   const exportSvg = useCallback(() => {
@@ -277,7 +363,8 @@ function App() {
       type: "image/svg+xml;charset=utf-8",
     });
     const url = URL.createObjectURL(blob);
-    triggerDownload(url, `flag-${completedResult.seed}-flat.svg`);
+    const slug = safeSeedFilenamePart(completedResult.seedLabel);
+    triggerDownload(url, `flag-${slug}-flat.svg`);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }, [canExport, completedResult]);
 
@@ -291,7 +378,7 @@ function App() {
             type="range"
             min={64}
             max={1024}
-            step={64}
+            step={1}
             value={width}
             onChange={(e) => setWidth(Number(e.target.value))}
           />
@@ -302,22 +389,26 @@ function App() {
             type="range"
             min={64}
             max={1024}
-            step={64}
+            step={1}
             value={height}
             onChange={(e) => setHeight(Number(e.target.value))}
           />
         </label>
-        <label>
-          Seed: {seed}
-          <input
-            type="range"
-            min={0}
-            max={1_000_000}
-            step={1}
-            value={seed}
-            onChange={(e) => setSeed(Number(e.target.value))}
-          />
-        </label>
+        <form className="seed-form" onSubmit={handleSeedSubmit}>
+          <label htmlFor="seed-input">Seed ({appliedSeed.seed.version})</label>
+          <div className="seed-row">
+            <input
+              id="seed-input"
+              type="text"
+              value={seedText}
+              onChange={(e) => setSeedText(e.target.value)}
+              placeholder="e.g. v2:42, Czechia, or 0..1000000"
+            />
+            <button type="submit" className="apply">
+              Apply
+            </button>
+          </div>
+        </form>
         <label>
           Filter:
           <select
