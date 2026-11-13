@@ -94,8 +94,43 @@ pnpm test:e2e
 
 ## Seed Usage
 
-- Seeds deterministically control the flag composition, geometry, and palette across sessions and dimensions.
-- Current numeric seeds use the legacy range `0` to `1000000`. Adjust the seed control directly to reproduce a specific design or click **Generate** for a new random seed.
+Seeds deterministically control the flag composition, motif, geometry, and color palette across sessions, browsers, and dimensions (changing aspect ratio adapts placement while preserving the seed's motif, composition, and palette).
+
+### `v1` vs `v2` Seed Formats
+
+- **`v1` legacy seeds** (`0` to `1000000` as bare decimal integers, e.g. `2`, `10`): Preserve the original 7 legacy layouts from the Rust/WASM `describe_layout` engine.
+- **`v2` deterministic seeds** (hashed with Web Crypto `SHA-256` and `xoshiro128**`):
+  - **Explicit `v2:` prefix**: Forces the `v2` generator even for integers in `0..1000000` (for example, `2` renders the `v1` Nordic star, whereas `v2:2` renders a `v2` diamond-center crescent).
+  - **Text and large numeric seeds**: Any non-empty input (trimmed and NFC-normalized, 1–256 UTF-8 bytes) — such as `aurora-flag`, `v2:solstice`, or large decimal integers like `9007199254740991` — routes to `v2`. Inputs exceeding 256 UTF-8 bytes are rejected without truncation.
+  - **Random `v2` seeds**: Generated in `v2:<32 hex>` format from 16 random bytes (e.g. `v2:9f3c1a7b04e28d51c6a09b2e4f1738d0`).
+
+Enter a seed in the text field and confirm with **Enter** or the apply button, or generate a random `v2:` seed. Note that Web Crypto `SHA-256` requires a secure context (`http://localhost` or `https://`).
+
+### Selected Reproducible Designs
+
+| Seed | Version | Composition & Motif | Palette |
+| --- | --- | --- | --- |
+| `2` | `v1` | Legacy Nordic star | Legacy v1 palette |
+| `10` | `v1` | Legacy rising sun | Legacy v1 palette |
+| `v2:2` | `v2` | Diamond center + `crescent` | `#b91c1c`, `#ffffff` |
+| `v2:3` | `v2` | Nordic cross + `eagle` | `#4c1d95`, `#fbbf24`, `#f8fafc` |
+| `v2:5` | `v2` | Diagonal split + `rose` | `#ffd100`, `#0b2545` |
+| `v2:12` | `v2` | Triband + 3 `star`s | `#ffffff`, `#ce1126`, `#006847` |
+| `v2:15` | `v2` | Diamond center + `mountain` | `#0b2545`, `#ffd100` |
+| `v2:27` | `v2` | Center disc + `sun` | `#7f1d1d`, `#f8fafc` |
+| `v2:40` | `v2` | Center disc + `crescent` | `#fbbf24`, `#4c1d95`, `#f8fafc` |
+| `v2:46` | `v2` | Canton over stripes + `fleur-de-lis` | `#bf0a30`, `#002868`, `#ffffff` |
+
+## Symbol Catalog & Licenses
+
+All 7 `v2` flag motifs (`star`, `crescent`, `sun`, `mountain`, `fleur-de-lis`, `rose`, `eagle`) are bundled locally in [`src/flags/symbols.ts`](src/flags/symbols.ts) as monochrome SVG path geometries so rendering and SVG export work completely offline:
+
+- **`star`, `crescent`, `sun`, `mountain`**: Original geometric constructions (`CC0 1.0` / Public Domain).
+- **`fleur-de-lis`**: Adapted from *Fleur de Lys* by `lemmling` (Openclipart, `CC0 1.0` Public Domain).
+- **`rose`**: Adapted from *Heraldic Rose* by `werewolves` (Openclipart, `CC0 1.0` Public Domain).
+- **`eagle`**: Adapted from *Meuble héraldique Aigle éployée* by `Syryatsu` (Wikimedia Commons, `PD-self` Public Domain).
+
+See [`ASSET_CREDITS.md`](ASSET_CREDITS.md) for source URLs, license verification details, and geometry modifications.
 
 ## Troubleshooting
 
