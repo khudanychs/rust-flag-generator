@@ -306,6 +306,22 @@ test("resizes to 768x512, verifies PNG/SVG exports, and matches PNG to SVG with 
   const exportedPng = await decodePngInBrowser(page, pngBytes);
   const rasterizedSvg = await rasterizeSvgInBrowser(page, svgText, 768, 512);
   assertImagesMatch(exportedPng, rasterizedSvg, 2, "exported PNG vs rasterized SVG");
+
+  // Select 4K UHD preset on the 768x512 (3:2) flag and verify native 3840x2560 PNG export.
+  const resolutionSelect = page.getByLabel(/png resolution/i);
+  await expect(resolutionSelect).toHaveValue("custom");
+  await resolutionSelect.selectOption("4k");
+  const pngBtn = galleryCards(page).nth(0).getByRole("button", { name: /png/i });
+  const [uhdDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    pngBtn.click(),
+  ]);
+  expect(uhdDownload.suggestedFilename()).toContain("3840x2560");
+  const uhdPath = await uhdDownload.path();
+  expect(uhdPath).toBeTruthy();
+  const uhdBytes = fs.readFileSync(uhdPath!);
+  expect(parsePngDimensions(uhdBytes)).toEqual({ width: 3840, height: 2560 });
+
   expect(pageErrors).toEqual([]);
 });
 

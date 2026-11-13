@@ -20,6 +20,44 @@ import type { FlagSize, LegacyLayout } from "./flags/types.ts";
 import type { WorkerRequest, WorkerResponse } from "./workers/flag.worker.ts";
 
 type FilterType = "none" | "grayscale" | "invert" | "vignette";
+type PngResolutionPreset = "custom" | "hd" | "fhd" | "2k" | "4k";
+
+const PNG_RESOLUTION_LONG_EDGES: Record<
+  Exclude<PngResolutionPreset, "custom">,
+  number
+> = {
+  hd: 1280,
+  fhd: 1920,
+  "2k": 2560,
+  "4k": 3840,
+};
+
+function scaleSizeToLongEdge(size: FlagSize, targetLongEdge: number): FlagSize {
+  const { width, height } = size;
+  if (width <= 0 || height <= 0 || targetLongEdge <= 0) {
+    return size;
+  }
+  if (width >= height) {
+    return {
+      width: targetLongEdge,
+      height: Math.max(1, Math.round((height / width) * targetLongEdge)),
+    };
+  }
+  return {
+    width: Math.max(1, Math.round((width / height) * targetLongEdge)),
+    height: targetLongEdge,
+  };
+}
+
+function resolvePngExportSize(
+  canvasSize: FlagSize,
+  preset: PngResolutionPreset,
+): FlagSize {
+  if (preset === "custom") {
+    return canvasSize;
+  }
+  return scaleSizeToLongEdge(canvasSize, PNG_RESOLUTION_LONG_EDGES[preset]);
+}
 
 type RequestPayload =
   | { action: "describe"; seed: number }
@@ -224,6 +262,7 @@ function App(): JSX.Element {
   const [inputError, setInputError] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const [filter, setFilter] = useState<FilterType>("none");
+  const [pngResolution, setPngResolution] = useState<PngResolutionPreset>("custom");
   const [enableFabric, setEnableFabric] = useState(false);
   const [retryToken, setRetryToken] = useState(0);
   const [previewToken, setPreviewToken] = useState(0);
@@ -685,7 +724,8 @@ function App(): JSX.Element {
   const handlePngExport = useCallback(
     async (flag: BatchFlag): Promise<void> => {
       const capturedPreviewKey = previewKey;
-      const targetSize: FlagSize = { width, height };
+      const targetPreset = pngResolution;
+      const targetSize = resolvePngExportSize({ width, height }, targetPreset);
       const targetFabric = enableFabric;
       const targetFilter = filter;
       const isStale = () => activePreviewKeyRef.current !== capturedPreviewKey;
@@ -735,7 +775,11 @@ function App(): JSX.Element {
           try {
             if (isStale()) return;
             const slug = safeSeedFilenamePart(flag.seedLabel);
-            triggerDownload(url, `flag-${slug}.png`);
+            const filename =
+              targetPreset === "custom"
+                ? `flag-${slug}.png`
+                : `flag-${slug}-${targetSize.width}x${targetSize.height}.png`;
+            triggerDownload(url, filename);
             downloaded = true;
           } finally {
             if (!downloaded) {
@@ -755,7 +799,15 @@ function App(): JSX.Element {
         }
       }
     },
-    [previewKey, width, height, enableFabric, filter, sendWorkerRequest],
+    [
+      previewKey,
+      width,
+      height,
+      pngResolution,
+      enableFabric,
+      filter,
+      sendWorkerRequest,
+    ],
   );
 
   const handleSvgExport = useCallback(
@@ -816,6 +868,11 @@ function App(): JSX.Element {
     hasCardErrors,
     cards,
   ]);
+
+  const hdSize = scaleSizeToLongEdge({ width, height }, PNG_RESOLUTION_LONG_EDGES.hd);
+  const fhdSize = scaleSizeToLongEdge({ width, height }, PNG_RESOLUTION_LONG_EDGES.fhd);
+  const qhdSize = scaleSizeToLongEdge({ width, height }, PNG_RESOLUTION_LONG_EDGES["2k"]);
+  const uhdSize = scaleSizeToLongEdge({ width, height }, PNG_RESOLUTION_LONG_EDGES["4k"]);
 
   return (
     <div className="app">
@@ -897,6 +954,32 @@ function App(): JSX.Element {
             <option value="grayscale">Grayscale</option>
             <option value="invert">Invert</option>
             <option value="vignette">Vignette</option>
+          </select>
+        </label>
+
+        <label>
+          PNG Resolution:
+          <select
+            value={pngResolution}
+            onChange={(e) =>
+              setPngResolution(e.target.value as PngResolutionPreset)
+            }
+          >
+            <option value="custom">
+              Custom ({width} × {height})
+            </option>
+            <option value="hd">
+              HD 720p ({hdSize.width} × {hdSize.height})
+            </option>
+            <option value="fhd">
+              Full HD 1080p ({fhdSize.width} × {fhdSize.height})
+            </option>
+            <option value="2k">
+              2K QHD ({qhdSize.width} × {qhdSize.height})
+            </option>
+            <option value="4k">
+              4K UHD ({uhdSize.width} × {uhdSize.height})
+            </option>
           </select>
         </label>
 

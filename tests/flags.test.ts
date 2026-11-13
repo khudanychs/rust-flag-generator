@@ -15,7 +15,7 @@ import type {
   SymbolCatalog,
   SymbolId,
 } from "../src/flags/types.ts";
-import { renderFlagSvg, renderLegacyDesign } from "../src/flags/render.ts";
+import { renderFlagSvg, renderLegacyDesign, rewriteSvgRootDimensions } from "../src/flags/render.ts";
 import { flagSymbols } from "../src/flags/symbols.ts";
 import { createRandomSeed, parseSeed, seedState, type Seed } from "../src/flags/seed.ts";
 import { generateFlag } from "../src/flags/generate.ts";
@@ -899,4 +899,28 @@ test("preserves stable SVG fingerprints for legacy seeds 2 & 10 and existing v2 
       `v2 seed ${seedLabel} SVG fingerprint changed`,
     );
   }
+});
+
+test("rewriteSvgRootDimensions updates root width/height while keeping viewBox and inner attributes intact", () => {
+  const svg = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 768 512" width="768" height="512">',
+    '  <rect x="0" y="0" width="768" height="512" stroke-width="4" fill="#ff0000"/>',
+    '</svg>',
+  ].join('\n');
+
+  const rewritten = rewriteSvgRootDimensions(svg, { width: 3840, height: 2560 });
+  assert.match(rewritten, /<svg[^>]*viewBox="0 0 768 512"/);
+  assert.match(rewritten, /<svg[^>]*width="3840"/);
+  assert.match(rewritten, /<svg[^>]*height="2560"/);
+  assert.ok(
+    rewritten.includes('<rect x="0" y="0" width="768" height="512" stroke-width="4" fill="#ff0000"/>'),
+    'Inner rect attributes must remain unchanged',
+  );
+
+  const withoutDims = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 768 512"><rect width="10" height="10" fill="#000"/></svg>';
+  const addedDims = rewriteSvgRootDimensions(withoutDims, { width: 1920, height: 1280 });
+  assert.match(addedDims, /<svg[^>]*viewBox="0 0 768 512"/);
+  assert.match(addedDims, /<svg[^>]*width="1920"/);
+  assert.match(addedDims, /<svg[^>]*height="1280"/);
 });

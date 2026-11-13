@@ -372,6 +372,42 @@ export function renderFlagSvg(design: FlagDesign, symbols?: SymbolCatalog): stri
 }
 
 /**
+ * Rewrites the root `<svg>` element's `width` and `height` attributes to match
+ * `size` while preserving `viewBox` and all inner markup so browsers rasterize
+ * vector paths natively at the target resolution.
+ */
+export function rewriteSvgRootDimensions(svg: string, size: FlagSize): string {
+  assertValidSize(size);
+  const wStr = formatNumber(size.width);
+  const hStr = formatNumber(size.height);
+
+  return svg.replace(/<svg\b([^>]*)>/i, (_match, rawAttrs: string) => {
+    const isSelfClosing = /\/\s*$/.test(rawAttrs);
+    let attrs = isSelfClosing ? rawAttrs.replace(/\/\s*$/, '') : rawAttrs;
+
+    if (/(^|\s)width\s*=\s*(?:"[^"]*"|'[^']*')/i.test(attrs)) {
+      attrs = attrs.replace(
+        /(^|\s)width\s*=\s*(?:"[^"]*"|'[^']*')/i,
+        `$1width="${wStr}"`,
+      );
+    } else {
+      attrs = `${attrs} width="${wStr}"`;
+    }
+
+    if (/(^|\s)height\s*=\s*(?:"[^"]*"|'[^']*')/i.test(attrs)) {
+      attrs = attrs.replace(
+        /(^|\s)height\s*=\s*(?:"[^"]*"|'[^']*')/i,
+        `$1height="${hStr}"`,
+      );
+    } else {
+      attrs = `${attrs} height="${hStr}"`;
+    }
+
+    return `<svg${attrs}${isSelfClosing ? '/' : ''}>`;
+  });
+}
+
+/**
  * Rasterizes an SVG string at exact export dimensions via an offscreen HTMLCanvasElement.
  * Always revokes the temporary Blob object URL on both success and failure.
  */
@@ -384,7 +420,8 @@ export async function rasterizeFlag(svg: string, size: FlagSize): Promise<ImageD
     throw new Error('rasterizeFlag requires a browser environment with DOM and URL APIs');
   }
 
-  const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+  const sizedSvg = rewriteSvgRootDimensions(svg, size);
+  const blob = new Blob([sizedSvg], { type: 'image/svg+xml;charset=utf-8' });
   const url = URL.createObjectURL(blob);
 
   try {
