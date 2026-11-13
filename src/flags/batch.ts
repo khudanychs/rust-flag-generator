@@ -1,9 +1,20 @@
-import type { FlagDesign, FlagLayer, FlagSize, LegacyLayout, SymbolId } from './types.ts';
+import type { FlagSize, LegacyLayout } from './types.ts';
 import type { Seed, V3Seed } from './seed.ts';
+import type { ResolveV3Colors } from './compositions.ts';
 import { renderFlagSvg, renderLegacyDesign } from './render.ts';
 import { flagSymbols } from './symbols.ts';
 import { generateFlag } from './generate.ts';
 import { generateFlagV3, type V3Design } from './generate-v3.ts';
+import {
+  classifyV2Family,
+  createDiversityState,
+  extractFirstMotif,
+  normalizeGeometryKey,
+  recordDiversity,
+  scoreCandidate,
+  type CandidateScore,
+  type CandidateSummary,
+} from './batch/diversity.ts';
 
 export type BatchCountResult =
   | { ok: true; count: number }
@@ -25,6 +36,7 @@ export type BatchSearchOptions = Readonly<{
   maxCandidates?: number;
   reserveSeeds?: readonly V3Seed[];
   generateV3?: (seed: V3Seed, size: FlagSize) => Promise<V3Design>;
+  resolveColors?: ResolveV3Colors;
 }>;
 
 const BATCH_COUNT_MIN = 1;
@@ -36,13 +48,6 @@ const EVAL_SIZE_3_2: FlagSize = { width: 768, height: 512 };
 
 const DEFAULT_MAX_CANDIDATES = 160;
 const CANDIDATE_LOOKAHEAD = 16;
-
-// Diversity caps chosen so any 10-item batch guarantees >= 5 composition families
-// and >= 6 distinct main motifs without depending on the requested count (preserving prefixes).
-const MAX_PER_FAMILY = 2;
-const MAX_PER_COMPOSITION = 2;
-const MAX_PER_MOTIF = 1;
-const MAX_NO_MOTIF = 2;
 
 // Verified diverse deterministic reserve across 8 structural families, 16 compositions, and 16 motifs.
 const DEFAULT_RESERVE_SEEDS: readonly V3Seed[] = [
@@ -153,159 +158,6 @@ function sameSize(a: FlagSize, b: FlagSize): boolean {
   return a.width === b.width && a.height === b.height;
 }
 
-function roundGeom(value: number): number {
-  const rounded = Math.round(value * 100) / 100;
-  return Object.is(rounded, -0) ? 0 : rounded;
-}
-
-function serializeLayerGeometry(layer: FlagLayer): string {
-  switch (layer.kind) {
-    case 'rect':
-      return `r:${roundGeom(layer.box.x)},${roundGeom(layer.box.y)},${roundGeom(layer.box.width)},${roundGeom(layer.box.height)}`;
-    case 'polygon':
-      return `p:${layer.points.map(([x, y]) => `${roundGeom(x)},${roundGeom(y)}`).join(';')}`;
-    case 'circle':
-      return `c:${roundGeom(layer.center[0])},${roundGeom(layer.center[1])},${roundGeom(layer.radius)}`;
-    case 'symbol':
-      return `s:${layer.id}:${roundGeom(layer.box.x)},${roundGeom(layer.box.y)},${roundGeom(layer.box.width)},${roundGeom(layer.box.height)}`;
-  }
-}
-
-/**
- * Normalizes a FlagDesign by stripping all fill colors so recolored versions
- * of an identical drawing are detected as duplicates.
- */
-function normalizeGeometryKey(design: FlagDesign): string {
-  return design.layers.map(serializeLayerGeometry).join('|');
-}
-
-function extractFirstMotif(design: FlagDesign): SymbolId | null {
-  for (const layer of design.layers) {
-    if (layer.kind === 'symbol') {
-      return layer.id;
-    }
-  }
-  return null;
-}
-
-function classifyV2Family(design: FlagDesign): string {
-  const baseLayers = design.layers.filter((layer) => layer.kind !== 'symbol');
-  const hasCircle = baseLayers.some((layer) => layer.kind === 'circle');
-  const rects = baseLayers.filter((layer) => layer.kind === 'rect');
-  const polys = baseLayers.filter((layer) => layer.kind === 'polygon');
-
-  if (hasCircle && rects.length >= 3) return 'v2:nordic_cross';
-  if (hasCircle) return 'v2:center_disc';
-  if (polys.length >= 1 && rects.length === 0) return 'v2:diagonal_split';
-  if (polys.some((layer) => layer.kind === 'polygon' && layer.points.length === 4)) {
-    return 'v2:diamond_center';
-  }
-  if (polys.some((layer) => layer.kind === 'polygon' && layer.points.length === 3)) {
-    return 'v2:chevron';
-  }
-  const hasCanton = rects.some(
-    (layer) =>
-      layer.kind === 'rect' &&
-      layer.box.x === 0 &&
-      layer.box.y === 0 &&
-      layer.box.width < design.size.width * 0.6 &&
-      layer.box.height < design.size.height * 0.7,
-  );
-  if (hasCanton) return 'v2:canton';
-  const hasHoistPillar = rects.some(
-    (layer) =>
-      layer.kind === 'rect' &&
-      layer.box.x === 0 &&
-      layer.box.y === 0 &&
-      Math.abs(layer.box.height - design.size.height) < 1 &&
-      layer.box.width < design.size.width * 0.4,
-  );
-  if (hasHoistPillar) return 'v2:hoist_pillar';
-  return 'v2:triband';
-}
-
-interface CandidateSummary {
-  readonly seed: V3Seed;
-  readonly evalDesign: V3Design;
-  readonly geometryKey: string;
-  readonly compositionFamily: string;
-  readonly compositionId: string;
-  readonly mainMotif: SymbolId | null;
-}
-
-interface DiversityState {
-  readonly seenGeometryKeys: Set<string>;
-  readonly familyCounts: Map<string, number>;
-  readonly compositionCounts: Map<string, number>;
-  readonly motifCounts: Map<SymbolId, number>;
-  noMotifCount: number;
-}
-
-function recordDiversity(
-  state: DiversityState,
-  geometryKey: string,
-  compositionFamily: string,
-  compositionId: string,
-  mainMotif: SymbolId | null,
-): void {
-  state.seenGeometryKeys.add(geometryKey);
-  state.familyCounts.set(compositionFamily, (state.familyCounts.get(compositionFamily) ?? 0) + 1);
-  state.compositionCounts.set(compositionId, (state.compositionCounts.get(compositionId) ?? 0) + 1);
-  if (mainMotif !== null) {
-    state.motifCounts.set(mainMotif, (state.motifCounts.get(mainMotif) ?? 0) + 1);
-  } else {
-    state.noMotifCount += 1;
-  }
-}
-
-/**
- * Ranks a candidate against current batch diversity state:
- * - `0`: ineligible (duplicate geometry or exceeds repetition caps)
- * - `4`: best (unused family + unused non-null motif + unused composition)
- * - `3`: unused family + (unused motif or allowed motif-less) + unused composition
- * - `2`: allowed family (< MAX_PER_FAMILY) + unused non-null motif + unused composition
- * - `1`: eligible within all hard diversity caps
- */
-function scoreCandidate(candidate: CandidateSummary, state: DiversityState): 0 | 1 | 2 | 3 | 4 {
-  if (state.seenGeometryKeys.has(candidate.geometryKey)) {
-    return 0;
-  }
-
-  const familyCount = state.familyCounts.get(candidate.compositionFamily) ?? 0;
-  if (familyCount >= MAX_PER_FAMILY) {
-    return 0;
-  }
-
-  const compositionCount = state.compositionCounts.get(candidate.compositionId) ?? 0;
-  if (compositionCount >= MAX_PER_COMPOSITION) {
-    return 0;
-  }
-
-  if (candidate.mainMotif !== null) {
-    const motifCount = state.motifCounts.get(candidate.mainMotif) ?? 0;
-    if (motifCount >= MAX_PER_MOTIF) {
-      return 0;
-    }
-  } else if (state.noMotifCount >= MAX_NO_MOTIF) {
-    return 0;
-  }
-
-  const unusedFamily = familyCount === 0;
-  const unusedComposition = compositionCount === 0;
-  const unusedMotif = candidate.mainMotif !== null;
-
-  if (unusedFamily && unusedMotif && unusedComposition) {
-    return 4;
-  }
-  if (unusedFamily && unusedComposition) {
-    return 3;
-  }
-  if (unusedMotif && unusedComposition) {
-    return 2;
-  }
-  return 1;
-}
-
 /**
  * Streams a deterministic, diverse batch of `request.count` flags (1..10).
  * Item 1 matches `request.rootSeed` directly; subsequent items are derived via
@@ -330,17 +182,16 @@ export async function* generateFlagBatch(
     throw new RangeError(`maxCandidates must be a non-negative integer, got ${maxCandidates}`);
   }
   const reserveSeeds = options?.reserveSeeds ?? DEFAULT_RESERVE_SEEDS;
-  const runGenerateV3 = options?.generateV3 ?? generateFlagV3;
+  const resolveColors = options?.resolveColors;
+  const runGenerateV3 =
+    options?.generateV3 ??
+    (resolveColors
+      ? (seed: V3Seed, size: FlagSize) => generateFlagV3(seed, size, resolveColors)
+      : generateFlagV3);
 
   throwIfAborted(signal);
 
-  const diversity: DiversityState = {
-    seenGeometryKeys: new Set<string>(),
-    familyCounts: new Map<string, number>(),
-    compositionCounts: new Map<string, number>(),
-    motifCounts: new Map<SymbolId, number>(),
-    noMotifCount: 0,
-  };
+  const diversity = createDiversityState();
 
   // Item 1 corresponds directly to request.rootSeed across v1, v2, and v3.
   const isCanonicalSize = sameSize(request.size, EVAL_SIZE_3_2);
@@ -431,7 +282,7 @@ export async function* generateFlagBatch(
 
     let chosenIndex: number | null = null;
     let chosenSummary: CandidateSummary | null = null;
-    let bestScore: 0 | 1 | 2 | 3 | 4 = 0;
+    let bestScore: CandidateScore = 0;
 
     // Inspect a bounded lookahead window first to prefer unused families and motifs,
     // advancing monotonically so smaller batch counts stay exact prefixes of larger ones.

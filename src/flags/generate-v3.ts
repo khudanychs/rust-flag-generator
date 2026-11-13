@@ -4,10 +4,13 @@ import {
   resolveCompositionColors,
   type CompositionDefinition,
   type CompositionPalette,
+  type ResolveV3Colors,
 } from './compositions.ts';
 import { Xoshiro128StarStar, seedState, type V3Seed } from './seed.ts';
 import { motifCatalog } from './symbols.ts';
 import type { FlagDesign, FlagSize, SymbolFamily, SymbolId } from './types.ts';
+
+export type { ResolveV3Colors } from './compositions.ts';
 
 export type V3Design = Readonly<{
   flag: FlagDesign;
@@ -42,7 +45,10 @@ function getCompatibleCompositions(
   );
 }
 
-function buildV3Spec(state: readonly [number, number, number, number]): V3Spec {
+function buildV3Spec(
+  state: readonly [number, number, number, number],
+  resolveColors: ResolveV3Colors,
+): V3Spec {
   const rng = new Xoshiro128StarStar(state);
 
   const paletteIndex = rng.nextInt(V3_PALETTES.length);
@@ -70,7 +76,7 @@ function buildV3Spec(state: readonly [number, number, number, number]): V3Spec {
     motifFamily = entry.family;
   }
 
-  const colors = resolveCompositionColors(paletteIndex, permOffset, comp);
+  const colors = resolveColors(paletteIndex, permOffset, comp);
 
   return {
     comp,
@@ -105,7 +111,11 @@ function realizeV3Design(spec: V3Spec, size: FlagSize): V3Design {
  * Generates a deterministic, aspect-ratio-adaptive v3 flag design and structural metadata.
  * Preserves composition family, motif, and palette across aspect ratios from 1:4 to 4:1.
  */
-export async function generateFlagV3(seed: V3Seed, size: FlagSize): Promise<V3Design> {
+export async function generateFlagV3(
+  seed: V3Seed,
+  size: FlagSize,
+  resolveColors: ResolveV3Colors = resolveCompositionColors,
+): Promise<V3Design> {
   if (seed.version !== 'v3' || typeof seed.value !== 'string') {
     throw new TypeError('generateFlagV3 requires a v3 seed.');
   }
@@ -121,6 +131,6 @@ export async function generateFlagV3(seed: V3Seed, size: FlagSize): Promise<V3De
   }
 
   const state = await seedState(seed);
-  const spec = buildV3Spec(state);
+  const spec = buildV3Spec(state, resolveColors);
   return realizeV3Design(spec, size);
 }
