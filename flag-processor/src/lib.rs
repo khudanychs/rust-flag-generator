@@ -1,5 +1,11 @@
 use wasm_bindgen::prelude::*;
 
+#[cfg(feature = "palette-probe")]
+mod palette_probe;
+
+#[cfg(feature = "palette-probe")]
+pub use palette_probe::{probe_v3_boundary, probe_v3_palette, probe_v3_palettes};
+
 // ============================================================
 // Xorshift32 PRNG
 // ============================================================
