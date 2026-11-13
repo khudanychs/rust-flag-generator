@@ -31,13 +31,14 @@ const DEFAULT_BASE_SIZE: FlagSize = { width: 768, height: 512 };
 const PNG_QUALITY_PRESETS: ReadonlyArray<{
   id: string;
   label: string;
+  badge: string;
   longEdge: number | null;
 }> = [
-  { id: "original", label: "Original", longEdge: null },
-  { id: "hd", label: "HD 720p", longEdge: 1280 },
-  { id: "fhd", label: "Full HD 1080p", longEdge: 1920 },
-  { id: "2k", label: "2K QHD", longEdge: 2560 },
-  { id: "4k", label: "4K UHD", longEdge: 3840 },
+  { id: "original", label: "Original", badge: "Canvas size", longEdge: null },
+  { id: "hd", label: "HD 720p", badge: "Standard HD", longEdge: 1280 },
+  { id: "fhd", label: "Full HD 1080p", badge: "Full HD", longEdge: 1920 },
+  { id: "2k", label: "2K QHD", badge: "Quad HD", longEdge: 2560 },
+  { id: "4k", label: "4K UHD", badge: "Ultra HD 4K", longEdge: 3840 },
 ];
 
 function scaleSizeToLongEdge(size: FlagSize, targetLongEdge: number): FlagSize {
@@ -57,19 +58,36 @@ function scaleSizeToLongEdge(size: FlagSize, targetLongEdge: number): FlagSize {
   };
 }
 
+function isPointOutsideElement(
+  element: HTMLElement,
+  clientX: number,
+  clientY: number,
+): boolean {
+  const rect = element.getBoundingClientRect();
+  return (
+    clientX < rect.left ||
+    clientX > rect.right ||
+    clientY < rect.top ||
+    clientY > rect.bottom
+  );
+}
+
 /**
- * Renders generated flags sequentially in a responsive grid with per-card
- * PNG quality menu / SVG downloads and error retry controls.
+ * Renders generated flags sequentially in a responsive grid with a centered
+ * PNG export resolution modal dialog, SVG downloads, and error retry controls.
  */
 export function FlagGallery(props: FlagGalleryProps): JSX.Element {
   const { cards, pending, baseSize, onPng, onSvg, onRetry } = props;
   const galleryId = useId();
+  const dialogTitleId = `${galleryId}-png-export-title`;
   const [exportingKeys, setExportingKeys] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  const [openMenuCardKey, setOpenMenuCardKey] = useState<string | null>(null);
-  const openMenuContainerRef = useRef<HTMLDivElement | null>(null);
-  const openTriggerButtonRef = useRef<HTMLButtonElement | null>(null);
+  const [activeDialogCardKey, setActiveDialogCardKey] = useState<string | null>(
+    null,
+  );
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const pointerDownOutsideRef = useRef<boolean>(false);
 
   const resolvedBaseSize = baseSize ?? DEFAULT_BASE_SIZE;
   const qualityOptions = useMemo(
@@ -82,40 +100,46 @@ export function FlagGallery(props: FlagGalleryProps): JSX.Element {
         return {
           id: preset.id,
           label: `${preset.label} (${size.width} × ${size.height})`,
+          badge: preset.badge,
           size,
         };
       }),
     [resolvedBaseSize],
   );
 
+  let activeDialogEntry: {
+    cardKey: string;
+    index: number;
+    card: GalleryCard;
+  } | null = null;
+  if (activeDialogCardKey !== null) {
+    for (let index = 0; index < cards.length; index++) {
+      const card = cards[index];
+      const cardKey = `${index}:${card.seedLabel}`;
+      if (cardKey === activeDialogCardKey) {
+        activeDialogEntry = { cardKey, index, card };
+        break;
+      }
+    }
+  }
+
+  const isDialogCardReady =
+    activeDialogEntry !== null &&
+    activeDialogEntry.card.status === "ready" &&
+    !exportingKeys.has(activeDialogEntry.cardKey);
+
   useEffect(() => {
-    if (openMenuCardKey === null) return;
+    const dialog = dialogRef.current;
+    if (!dialog) return;
 
-    const handlePointerDown = (event: PointerEvent) => {
-      const container = openMenuContainerRef.current;
-      if (container && !container.contains(event.target as Node)) {
-        setOpenMenuCardKey(null);
+    if (isDialogCardReady) {
+      if (!dialog.open) {
+        dialog.showModal();
       }
-    };
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      const wasFocusedInside =
-        openMenuContainerRef.current?.contains(document.activeElement) ?? false;
-      setOpenMenuCardKey(null);
-      if (wasFocusedInside) {
-        openTriggerButtonRef.current?.focus();
-      }
-    };
-
-    document.addEventListener("pointerdown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [openMenuCardKey]);
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [isDialogCardReady]);
 
   const handlePngClick = useCallback(
     async (cardKey: string, flag: BatchFlag, size?: FlagSize) => {
@@ -155,9 +179,6 @@ export function FlagGallery(props: FlagGalleryProps): JSX.Element {
           const cardKey = `${index}:${card.seedLabel}`;
           const isExportingPng = exportingKeys.has(cardKey);
           const isReady = card.status === "ready";
-          const isMenuOpen =
-            openMenuCardKey === cardKey && isReady && !isExportingPng;
-          const menuId = `${galleryId}-png-menu-${index}`;
 
           return (
             <article
@@ -199,22 +220,14 @@ export function FlagGallery(props: FlagGalleryProps): JSX.Element {
                 <code className="gallery-card-seed">{card.seedLabel}</code>
               </div>
 
-              <div
-                className="gallery-card-actions"
-                ref={isMenuOpen ? openMenuContainerRef : undefined}
-              >
+              <div className="gallery-card-actions">
                 <button
-                  ref={isMenuOpen ? openTriggerButtonRef : undefined}
                   type="button"
                   className="export"
                   disabled={!isReady || isExportingPng}
-                  aria-haspopup="menu"
-                  aria-expanded={isMenuOpen}
-                  aria-controls={isMenuOpen ? menuId : undefined}
+                  aria-haspopup="dialog"
                   onClick={() => {
-                    setOpenMenuCardKey((prev) =>
-                      prev === cardKey ? null : cardKey,
-                    );
+                    setActiveDialogCardKey(cardKey);
                   }}
                 >
                   {isExportingPng ? "Exporting…" : "Export PNG"}
@@ -227,35 +240,106 @@ export function FlagGallery(props: FlagGalleryProps): JSX.Element {
                 >
                   Export SVG (Flat)
                 </button>
-
-                {isMenuOpen && (
-                  <div
-                    id={menuId}
-                    className="png-quality-menu"
-                    role="menu"
-                    aria-label={`PNG export resolution for flag ${index + 1}`}
-                  >
-                    {qualityOptions.map((option) => (
-                      <button
-                        key={option.id}
-                        type="button"
-                        role="menuitem"
-                        className="png-quality-option"
-                        onClick={() => {
-                          setOpenMenuCardKey(null);
-                          void handlePngClick(cardKey, card, option.size);
-                        }}
-                      >
-                        {option.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
               </div>
             </article>
           );
         })}
       </div>
+
+      <dialog
+        ref={dialogRef}
+        className="png-export-dialog"
+        aria-labelledby={dialogTitleId}
+        {...({ closedby: "any" } as Record<string, string>)}
+        onClose={() => {
+          pointerDownOutsideRef.current = false;
+          setActiveDialogCardKey(null);
+        }}
+        onPointerDown={(event) => {
+          const dialog = dialogRef.current;
+          if (!dialog) return;
+          pointerDownOutsideRef.current =
+            event.target === dialog &&
+            isPointOutsideElement(dialog, event.clientX, event.clientY);
+        }}
+        onPointerUp={(event) => {
+          const dialog = dialogRef.current;
+          const startedOutside = pointerDownOutsideRef.current;
+          pointerDownOutsideRef.current = false;
+          if (
+            dialog &&
+            dialog.open &&
+            startedOutside &&
+            event.target === dialog &&
+            isPointOutsideElement(dialog, event.clientX, event.clientY)
+          ) {
+            dialog.close();
+          }
+        }}
+        onPointerCancel={() => {
+          pointerDownOutsideRef.current = false;
+        }}
+      >
+        {activeDialogEntry && activeDialogEntry.card.status === "ready" && (
+          <div className="png-export-dialog-surface">
+            <header className="png-export-dialog-header">
+              <img
+                className="png-export-dialog-thumb"
+                src={activeDialogEntry.card.previewUrl}
+                alt=""
+              />
+              <div className="png-export-dialog-heading">
+                <h2 id={dialogTitleId} className="png-export-dialog-title">
+                  Export PNG Resolution
+                </h2>
+                <div className="png-export-dialog-meta">
+                  <span className="png-export-dialog-index">
+                    #{activeDialogEntry.index + 1}
+                  </span>
+                  <code className="png-export-dialog-seed">
+                    {activeDialogEntry.card.seedLabel}
+                  </code>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="png-export-dialog-close"
+                aria-label="Close"
+                onClick={() => {
+                  dialogRef.current?.close();
+                }}
+              >
+                <span aria-hidden="true">×</span>
+              </button>
+            </header>
+
+            <div className="png-export-dialog-options">
+              {qualityOptions.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  className="png-quality-option"
+                  onClick={() => {
+                    dialogRef.current?.close();
+                    void handlePngClick(
+                      activeDialogEntry.cardKey,
+                      activeDialogEntry.card,
+                      option.size,
+                    );
+                  }}
+                >
+                  <span className="png-quality-option-label">
+                    {option.label}
+                  </span>{" "}
+                  <span className="png-quality-option-badge">
+                    {option.badge}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </dialog>
     </section>
   );
 }

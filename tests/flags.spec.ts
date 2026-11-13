@@ -179,7 +179,9 @@ async function downloadCardPng(
   const card = galleryCards(page).nth(cardIndex);
   const btn = card.getByRole("button", { name: /png/i });
   await btn.click();
-  const optionBtn = card.getByRole("menuitem", { name: qualityOption });
+  const dialog = page.locator("dialog.png-export-dialog[open]");
+  await expect(dialog).toBeVisible();
+  const optionBtn = dialog.getByRole("button", { name: qualityOption });
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     optionBtn.click(),
@@ -314,81 +316,113 @@ test("resizes to 768x512, verifies PNG/SVG exports, and matches PNG to SVG with 
   const rasterizedSvg = await rasterizeSvgInBrowser(page, svgText, 768, 512);
   assertImagesMatch(exportedPng, rasterizedSvg, 2, "exported PNG vs rasterized SVG");
 
-  // Open per-card PNG quality menu on the 768x512 (3:2) flag and export 4K UHD (3840 × 2560).
+  // Open native modal <dialog> PNG export popup on the 768x512 (3:2) flag and export 4K UHD (3840 × 2560).
   const firstCard = galleryCards(page).nth(0);
   const pngBtn = firstCard.getByRole("button", { name: /png/i });
-  await expect(pngBtn).toHaveAttribute("aria-haspopup", "menu");
-  await expect(pngBtn).toHaveAttribute("aria-expanded", "false");
+  await expect(pngBtn).toHaveAttribute("aria-haspopup", "dialog");
   await pngBtn.click();
-  await expect(pngBtn).toHaveAttribute("aria-expanded", "true");
 
-  const menu = firstCard.getByRole("menu");
-  await expect(menu).toBeVisible();
-  const menuItems = menu.getByRole("menuitem");
-  await expect(menuItems).toHaveCount(5);
-  await expect(menuItems.nth(0)).toHaveText("Original (768 × 512)");
-  await expect(menuItems.nth(1)).toHaveText("HD 720p (1280 × 853)");
-  await expect(menuItems.nth(2)).toHaveText("Full HD 1080p (1920 × 1280)");
-  await expect(menuItems.nth(3)).toHaveText("2K QHD (2560 × 1707)");
-  await expect(menuItems.nth(4)).toHaveText("4K UHD (3840 × 2560)");
+  const dialog = page.locator("dialog.png-export-dialog[open]");
+  await expect(dialog).toBeVisible();
+  await expect(dialog).not.toHaveAttribute("role", "dialog");
+  await expect(dialog).not.toHaveAttribute("aria-modal", /.*/);
+  await expect(
+    dialog.getByRole("heading", { name: "Export PNG Resolution" }),
+  ).toBeVisible();
+  await expect(dialog).toContainText("#1");
+  await expect(dialog).toContainText("10");
 
-  // Close on Escape and re-open.
+  const optionButtons = dialog.locator(".png-quality-option");
+  await expect(optionButtons).toHaveCount(5);
+  await expect(optionButtons.nth(0)).toContainText("Original (768 × 512)");
+  await expect(optionButtons.nth(0)).toContainText("Canvas size");
+  await expect(optionButtons.nth(1)).toContainText("HD 720p (1280 × 853)");
+  await expect(optionButtons.nth(1)).toContainText("Standard HD");
+  await expect(optionButtons.nth(2)).toContainText("Full HD 1080p (1920 × 1280)");
+  await expect(optionButtons.nth(2)).toContainText("Full HD");
+  await expect(optionButtons.nth(3)).toContainText("2K QHD (2560 × 1707)");
+  await expect(optionButtons.nth(3)).toContainText("Quad HD");
+  await expect(optionButtons.nth(4)).toContainText("4K UHD (3840 × 2560)");
+  await expect(optionButtons.nth(4)).toContainText("Ultra HD 4K");
+
+  // Close on Escape.
   await page.keyboard.press("Escape");
-  await expect(pngBtn).toHaveAttribute("aria-expanded", "false");
-  await expect(menu).toBeHidden();
+  await expect(dialog).toHaveCount(0);
 
-  // Re-open and close on outside click.
+  // Re-open, verify clicking dialog padding keeps it open, and clicking backdrop closes it.
   await pngBtn.click();
-  await expect(menu).toBeVisible();
-  await page.locator("h1").click();
-  await expect(pngBtn).toHaveAttribute("aria-expanded", "false");
-  await expect(menu).toBeHidden();
+  await expect(dialog).toBeVisible();
+  await dialog.evaluate((el) =>
+    Promise.all(el.getAnimations().map((animation) => animation.finished)),
+  );
+  const dialogBox = await dialog.boundingBox();
+  expect(dialogBox).not.toBeNull();
+  await page.mouse.click(dialogBox!.x + 6, dialogBox!.y + 6);
+  await expect(dialog).toBeVisible();
+  await page.mouse.click(4, 4);
+  await expect(dialog).toHaveCount(0);
 
-  // Open again and select 4K UHD (3840 × 2560).
+  // Re-open and select 4K UHD (3840 × 2560).
   await pngBtn.click();
-  const uhdOption = firstCard.getByRole("menuitem", { name: /4K UHD \(3840 × 2560\)/i });
+  await expect(dialog).toBeVisible();
+  const uhdOption = dialog.getByRole("button", { name: /4K UHD \(3840 × 2560\)/i });
   const [uhdDownload] = await Promise.all([
     page.waitForEvent("download"),
     uhdOption.click(),
   ]);
-  await expect(pngBtn).toHaveAttribute("aria-expanded", "false");
+  await expect(dialog).toHaveCount(0);
   expect(uhdDownload.suggestedFilename()).toContain("3840x2560");
   const uhdPath = await uhdDownload.path();
   expect(uhdPath).toBeTruthy();
   const uhdBytes = fs.readFileSync(uhdPath!);
   expect(parsePngDimensions(uhdBytes)).toEqual({ width: 3840, height: 2560 });
 
-  // Verify menu fits cleanly inside card at 320px mobile width with >= 44px option buttons.
+  // Verify modal fits cleanly inside 320px mobile viewport with zero horizontal overflow and >= 44px touch targets.
   await page.setViewportSize({ width: 320, height: 568 });
   await pngBtn.click();
-  await expect(menu).toBeVisible();
-  const mobileMenuMetrics = await page.evaluate(() => {
+  await expect(dialog).toBeVisible();
+  await dialog.evaluate((el) =>
+    Promise.all(el.getAnimations().map((animation) => animation.finished)),
+  );
+  const mobileDialogMetrics = await page.evaluate(() => {
     const docOverflow = document.documentElement.scrollWidth - window.innerWidth;
-    const card = document.querySelector(".gallery-card");
-    const menuEl = document.querySelector(".png-quality-menu");
-    const options = Array.from(document.querySelectorAll(".png-quality-option"));
-    if (!card || !menuEl) return null;
-    const cardRect = card.getBoundingClientRect();
-    const menuRect = menuEl.getBoundingClientRect();
+    const dialogEl = document.querySelector("dialog.png-export-dialog[open]");
+    const closeBtn = dialogEl?.querySelector(".png-export-dialog-close");
+    const options = Array.from(
+      dialogEl?.querySelectorAll(".png-quality-option") ?? [],
+    );
+    if (!dialogEl || !closeBtn || options.length === 0) return null;
+    const dialogRect = dialogEl.getBoundingClientRect();
+    const closeRect = closeBtn.getBoundingClientRect();
     const optionHeights = options.map((el) => el.getBoundingClientRect().height);
     const optionRights = options.map((el) => el.getBoundingClientRect().right);
     return {
       docOverflow,
-      cardLeft: cardRect.left,
-      cardRight: cardRect.right,
-      menuLeft: menuRect.left,
-      menuRight: menuRect.right,
+      dialogOverflow: dialogEl.scrollWidth - dialogEl.clientWidth,
+      dialogLeft: dialogRect.left,
+      dialogRight: dialogRect.right,
+      viewportWidth: window.innerWidth,
+      closeWidth: closeRect.width,
+      closeHeight: closeRect.height,
       minOptionHeight: Math.min(...optionHeights),
       maxOptionRight: Math.max(...optionRights),
     };
   });
-  expect(mobileMenuMetrics).not.toBeNull();
-  expect(mobileMenuMetrics!.docOverflow).toBeLessThanOrEqual(1);
-  expect(mobileMenuMetrics!.menuLeft).toBeGreaterThanOrEqual(mobileMenuMetrics!.cardLeft - 1);
-  expect(mobileMenuMetrics!.menuRight).toBeLessThanOrEqual(mobileMenuMetrics!.cardRight + 1);
-  expect(mobileMenuMetrics!.maxOptionRight).toBeLessThanOrEqual(mobileMenuMetrics!.cardRight + 1);
-  expect(mobileMenuMetrics!.minOptionHeight).toBeGreaterThanOrEqual(44);
-  await page.keyboard.press("Escape");
+  expect(mobileDialogMetrics).not.toBeNull();
+  expect(mobileDialogMetrics!.docOverflow).toBeLessThanOrEqual(1);
+  expect(mobileDialogMetrics!.dialogOverflow).toBeLessThanOrEqual(1);
+  expect(mobileDialogMetrics!.dialogLeft).toBeGreaterThanOrEqual(0);
+  expect(mobileDialogMetrics!.dialogRight).toBeLessThanOrEqual(
+    mobileDialogMetrics!.viewportWidth + 1,
+  );
+  expect(mobileDialogMetrics!.closeWidth).toBeGreaterThanOrEqual(44);
+  expect(mobileDialogMetrics!.closeHeight).toBeGreaterThanOrEqual(44);
+  expect(mobileDialogMetrics!.maxOptionRight).toBeLessThanOrEqual(
+    mobileDialogMetrics!.dialogRight + 1,
+  );
+  expect(mobileDialogMetrics!.minOptionHeight).toBeGreaterThanOrEqual(44);
+  await dialog.getByRole("button", { name: /close/i }).click();
+  await expect(dialog).toHaveCount(0);
 
   expect(pageErrors).toEqual([]);
 });
