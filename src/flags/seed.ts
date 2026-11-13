@@ -1,13 +1,16 @@
+export type V3Seed = Readonly<{ version: 'v3'; value: string }>;
+
 export type Seed =
   | { version: 'v1'; value: number }
-  | { version: 'v2'; value: string };
+  | { version: 'v2'; value: string }
+  | V3Seed;
 
 export type SeedResult =
   | { ok: true; seed: Seed }
   | { ok: false; error: string };
 
 const V1_MAX_SEED = 1_000_000;
-const MAX_V2_UTF8_BYTES = 256;
+const MAX_SEED_UTF8_BYTES = 256;
 const BARE_DECIMAL_INT_RE = /^(?:0|[1-9]\d*)$/;
 
 // Fixed non-zero fallback state used when xoshiro128** receives an all-zero seed state.
@@ -102,8 +105,9 @@ export function createRng(
 
 /**
  * Parses a user seed string into a versioned Seed.
- * Bare decimal integers in 0..1000000 map to v1; `v2:` prefix forces v2;
- * all other non-empty inputs (1..256 UTF-8 bytes after trim + NFC) map to v2.
+ * - Explicit `v3:` prefix maps to v3 (1..256 UTF-8 bytes of content after trim + NFC).
+ * - Bare decimal integers in 0..1000000 map to v1.
+ * - `v2:` prefix and all other non-empty inputs (1..256 UTF-8 bytes after trim + NFC) map to v2.
  */
 export function parseSeed(input: string): SeedResult {
   if (typeof input !== 'string') {
@@ -117,10 +121,28 @@ export function parseSeed(input: string): SeedResult {
     return { ok: false, error: 'Seed must not be empty.' };
   }
 
-  if (utf8Bytes.length > MAX_V2_UTF8_BYTES) {
+  if (normalized.startsWith('v3:')) {
+    const content = normalized.slice(3);
+    const contentBytes = textEncoder.encode(content);
+    if (contentBytes.length === 0) {
+      return {
+        ok: false,
+        error: `v3 seed content must not be empty: ${normalized}`,
+      };
+    }
+    if (contentBytes.length > MAX_SEED_UTF8_BYTES) {
+      return {
+        ok: false,
+        error: `Seed exceeds ${MAX_SEED_UTF8_BYTES} UTF-8 bytes (${contentBytes.length} bytes): ${normalized}`,
+      };
+    }
+    return { ok: true, seed: { version: 'v3', value: normalized } };
+  }
+
+  if (utf8Bytes.length > MAX_SEED_UTF8_BYTES) {
     return {
       ok: false,
-      error: `Seed exceeds ${MAX_V2_UTF8_BYTES} UTF-8 bytes (${utf8Bytes.length} bytes): ${normalized}`,
+      error: `Seed exceeds ${MAX_SEED_UTF8_BYTES} UTF-8 bytes (${utf8Bytes.length} bytes): ${normalized}`,
     };
   }
 
@@ -135,32 +157,41 @@ export function parseSeed(input: string): SeedResult {
 }
 
 /**
- * Generates a random v2 seed string prefixed with `v2:` and 32 hex chars (16 random bytes).
+ * Generates a random v2 or v3 seed string prefixed with `v2:` or `v3:` and 32 hex chars (16 random bytes).
  */
-export function createRandomSeed(): string {
+export function createRandomSeed(version: 'v2' | 'v3' = 'v2'): string {
+  if (version !== 'v2' && version !== 'v3') {
+    throw new RangeError(`Unsupported seed version: ${String(version)}`);
+  }
   const bytes = new Uint8Array(16);
   globalThis.crypto.getRandomValues(bytes);
   let hex = '';
   for (const byte of bytes) {
     hex += byte.toString(16).padStart(2, '0');
   }
-  return `v2:${hex}`;
+  return `${version}:${hex}`;
 }
 
 /**
- * Hashes the full v2 seed string with SHA-256 and extracts the first 16 bytes
+ * Hashes a v2 or v3 seed string with SHA-256 and extracts the first 16 bytes
  * as four little-endian unsigned 32-bit integers.
+ * Historical v2 seeds hash `seed.value` unchanged; v3 seeds normalize with the `v3:` namespace.
  */
 export async function seedState(
-  seed: Extract<Seed, { version: 'v2' }>,
+  seed: Extract<Seed, { version: 'v2' | 'v3' }>,
 ): Promise<readonly [number, number, number, number]> {
-  if (seed.version !== 'v2' || typeof seed.value !== 'string') {
-    throw new TypeError('seedState requires a v2 seed.');
+  if ((seed.version !== 'v2' && seed.version !== 'v3') || typeof seed.value !== 'string') {
+    throw new TypeError('seedState requires a v2 or v3 seed.');
   }
+
+  const payload =
+    seed.version === 'v3' && !seed.value.startsWith('v3:')
+      ? `v3:${seed.value}`
+      : seed.value;
 
   const digest = await globalThis.crypto.subtle.digest(
     'SHA-256',
-    textEncoder.encode(seed.value),
+    textEncoder.encode(payload),
   );
   const view = new DataView(digest);
 
