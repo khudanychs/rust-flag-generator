@@ -1,9 +1,21 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type JSX,
+} from "react";
 import "./App.css";
-import { generateFlag } from "./flags/generate.ts";
-import { rasterizeFlag, renderFlagSvg, renderLegacyDesign } from "./flags/render.ts";
+import { FlagGallery, type GalleryCard } from "./FlagGallery.tsx";
+import {
+  generateFlagBatch,
+  parseBatchCount,
+  type BatchFlag,
+} from "./flags/batch.ts";
+import { rasterizeFlag } from "./flags/render.ts";
 import { createRandomSeed, parseSeed, type Seed } from "./flags/seed.ts";
-import { flagSymbols } from "./flags/symbols.ts";
 import type { FlagSize, LegacyLayout } from "./flags/types.ts";
 import type { WorkerRequest, WorkerResponse } from "./workers/flag.worker.ts";
 
@@ -24,44 +36,71 @@ type PendingRequest = {
   reject: (err: Error) => void;
 };
 
-type AppliedSeed = {
-  seed: Seed;
-  label: string;
+type AppliedBatch = {
+  rootSeed: Seed;
+  seedLabel: string;
+  count: number;
   seq: number;
 };
 
-type CompletedResult = {
+type BatchRunState = {
   key: string;
-  seedLabel: string;
-  width: number;
-  height: number;
-  svg: string;
+  flags: readonly BatchFlag[];
+  done: boolean;
+  error: string | null;
 };
 
-type CachedRaster = {
+type PreviewEntry =
+  | { status: "ready"; url: string }
+  | { status: "error"; message: string };
+
+type PreviewRunState = {
   key: string;
-  svg: string;
-  pixels: Uint8ClampedArray;
+  entries: Readonly<Record<string, PreviewEntry>>;
 };
 
-function createInitialSeedState(): { text: string; applied: AppliedSeed } {
-  const text = createRandomSeed();
+type JobPriority = "high" | "normal";
+
+const MAX_PREVIEW_EDGE = 384;
+const MAX_RASTER_CONCURRENCY = 2;
+
+function createInitialBatchState(): { text: string; applied: AppliedBatch } {
+  const text = createRandomSeed("v3");
   const parsed = parseSeed(text);
   if (!parsed.ok) {
     throw new Error(`Invalid generated random seed: ${parsed.error}`);
   }
   return {
     text,
-    applied: { seed: parsed.seed, label: text, seq: 0 },
+    applied: {
+      rootSeed: parsed.seed,
+      seedLabel: text,
+      count: 1,
+      seq: 0,
+    },
+  };
+}
+
+function computePreviewSize(size: FlagSize): FlagSize {
+  const maxEdge = Math.max(size.width, size.height);
+  if (maxEdge <= MAX_PREVIEW_EDGE) {
+    return size;
+  }
+  const scale = MAX_PREVIEW_EDGE / maxEdge;
+  return {
+    width: Math.max(1, Math.round(size.width * scale)),
+    height: Math.max(1, Math.round(size.height * scale)),
   };
 }
 
 function safeSeedFilenamePart(label: string): string {
-  const cleaned = label.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^_+|_+$/g, "");
+  const cleaned = label
+    .replace(/[^a-zA-Z0-9._-]+/g, "_")
+    .replace(/^_+|_+$/g, "");
   return (cleaned || "flag").slice(0, 64);
 }
 
-function triggerDownload(href: string, filename: string) {
+function triggerDownload(href: string, filename: string): void {
   const a = document.createElement("a");
   a.href = href;
   a.download = filename;
@@ -70,46 +109,153 @@ function triggerDownload(href: string, filename: string) {
   document.body.removeChild(a);
 }
 
-function App() {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) {
+        resolve(blob);
+      } else {
+        reject(new Error("Failed to encode PNG image"));
+      }
+    }, "image/png");
+  });
+}
+
+async function renderPixelsToPngBlob(
+  pixels: Uint8ClampedArray,
+  size: FlagSize,
+): Promise<Blob> {
+  const canvas = document.createElement("canvas");
+  canvas.width = size.width;
+  canvas.height = size.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    throw new Error("Failed to obtain 2D canvas context");
+  }
+  const imageData = new ImageData(
+    new Uint8ClampedArray(pixels),
+    size.width,
+    size.height,
+  );
+  ctx.putImageData(imageData, 0, 0);
+  return canvasToPngBlob(canvas);
+}
+
+/**
+ * Limits concurrent rasterization tasks so large batches and exports share a
+ * bounded worker/canvas budget.
+ */
+function createRasterLimiter(maxConcurrent: number) {
+  let activeCount = 0;
+  const highQueue: Array<() => void> = [];
+  const normalQueue: Array<() => void> = [];
+
+  const pump = () => {
+    while (activeCount < maxConcurrent) {
+      const next = highQueue.shift() ?? normalQueue.shift();
+      if (!next) return;
+      activeCount++;
+      next();
+    }
+  };
+
+  return function enqueue<T>(
+    priority: JobPriority,
+    task: () => Promise<T>,
+  ): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const run = () => {
+        task()
+          .then(resolve, reject)
+          .finally(() => {
+            activeCount--;
+            pump();
+          });
+      };
+      if (priority === "high") {
+        highQueue.push(run);
+      } else {
+        normalQueue.push(run);
+      }
+      pump();
+    });
+  };
+}
+
+function formatSeedKey(seed: Seed): string {
+  return `${seed.version}:${seed.value}`;
+}
+
+function App(): JSX.Element {
   const workerRef = useRef<Worker | null>(null);
   const pendingRef = useRef<Map<number, PendingRequest>>(new Map());
   const nextReqIdRef = useRef(1);
-  const activeGenRef = useRef(0);
+  const batchGenRef = useRef(0);
+  const activeBatchKeyRef = useRef("");
+  const activePreviewKeyRef = useRef("");
   const v1LayoutCacheRef = useRef<Map<number, LegacyLayout>>(new Map());
-  const baseRasterCacheRef = useRef<CachedRaster | null>(null);
+  const previewRasterCacheRef = useRef<Map<string, Uint8ClampedArray>>(
+    new Map(),
+  );
+  const previewUrlsByKeyRef = useRef<Map<string, Set<string>>>(new Map());
+  const startedJobsRef = useRef<Map<string, number>>(new Map());
+  const enqueueRasterRef = useRef(createRasterLimiter(MAX_RASTER_CONCURRENCY));
 
-  const [initialSeedState] = useState(createInitialSeedState);
+  const [initialBatch] = useState(createInitialBatchState);
   const [width, setWidth] = useState(768);
   const [height, setHeight] = useState(512);
-  const [seedText, setSeedText] = useState<string>(initialSeedState.text);
-  const [appliedSeed, setAppliedSeed] = useState<AppliedSeed>(initialSeedState.applied);
-  const [seedError, setSeedError] = useState<string | null>(null);
+  const [seedText, setSeedText] = useState<string>(initialBatch.text);
+  const [countText, setCountText] = useState<string>("1");
+  const [appliedBatch, setAppliedBatch] = useState<AppliedBatch>(
+    initialBatch.applied,
+  );
+  const [inputError, setInputError] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [filter, setFilter] = useState<FilterType>("none");
   const [enableFabric, setEnableFabric] = useState(false);
-  const [completedResult, setCompletedResult] = useState<CompletedResult | null>(null);
-  const [pipelineError, setPipelineError] = useState<{ key: string; message: string } | null>(
-    null,
-  );
   const [retryToken, setRetryToken] = useState(0);
+  const [previewToken, setPreviewToken] = useState(0);
+  const [cardRetryMap, setCardRetryMap] = useState<Readonly<Record<string, number>>>({});
 
-  const seedKey =
-    appliedSeed.seed.version === "v1"
-      ? `v1:${appliedSeed.seed.value}`
-      : `v2:${appliedSeed.seed.value}`;
-  const currentKey = `${seedKey}|${width}x${height}|${enableFabric ? 1 : 0}|${filter}|${appliedSeed.seq}|${retryToken}`;
+  const batchKey = `${formatSeedKey(appliedBatch.rootSeed)}|${appliedBatch.count}|${width}x${height}|${appliedBatch.seq}|${retryToken}`;
+  const previewKey = `${batchKey}|${enableFabric ? 1 : 0}|${filter}|${previewToken}`;
 
-  const activePipelineError =
-    pipelineError !== null && pipelineError.key === currentKey ? pipelineError.message : null;
-  const error = seedError ?? activePipelineError;
-  const isCurrentCompleted =
-    seedError === null &&
-    completedResult !== null &&
-    completedResult.key === currentKey &&
-    activePipelineError === null;
-  const processing =
-    seedError === null && !isCurrentCompleted && activePipelineError === null;
-  const canExport = isCurrentCompleted;
+  const [batchRunState, setBatchRunState] = useState<BatchRunState>({
+    key: "",
+    flags: [],
+    done: false,
+    error: null,
+  });
+  const [previewRunState, setPreviewRunState] = useState<PreviewRunState>({
+    key: "",
+    entries: {},
+  });
+
+  const activeBatch = useMemo<BatchRunState>(() => {
+    if (batchRunState.key === batchKey) {
+      return batchRunState;
+    }
+    return { key: batchKey, flags: [], done: false, error: null };
+  }, [batchRunState, batchKey]);
+
+  const activePreviewEntries = useMemo<Readonly<Record<string, PreviewEntry>>>(
+    () => (previewRunState.key === previewKey ? previewRunState.entries : {}),
+    [previewRunState, previewKey],
+  );
+
+  const cards = useMemo<readonly GalleryCard[]>(() => {
+    return activeBatch.flags.map((flag, index) => {
+      const cardKey = `${index}:${flag.seedLabel}`;
+      const entry = activePreviewEntries[cardKey];
+      if (!entry) {
+        return { ...flag, status: "pending" };
+      }
+      if (entry.status === "error") {
+        return { ...flag, status: "error", message: entry.message };
+      }
+      return { ...flag, status: "ready", previewUrl: entry.url };
+    });
+  }, [activeBatch.flags, activePreviewEntries]);
 
   const rejectAllPending = useCallback((reason: Error) => {
     for (const entry of pendingRef.current.values()) {
@@ -149,7 +295,8 @@ function App() {
       }
     };
     worker.onerror = (e: ErrorEvent) => {
-      const message = e.message || "Flag worker encountered an unexpected error";
+      const message =
+        e.message || "Flag worker encountered an unexpected error";
       disposeWorker(message);
     };
     workerRef.current = worker;
@@ -157,7 +304,10 @@ function App() {
   }, [disposeWorker]);
 
   const sendWorkerRequest = useCallback(
-    (payload: RequestPayload, transfer: Transferable[] = []): Promise<WorkerResponse> => {
+    (
+      payload: RequestPayload,
+      transfer: Transferable[] = [],
+    ): Promise<WorkerResponse> => {
       const worker = getOrCreateWorker();
       const id = nextReqIdRef.current++;
       const request: WorkerRequest =
@@ -185,192 +335,480 @@ function App() {
     [getOrCreateWorker],
   );
 
+  const describeLegacy = useCallback(
+    async (seedNum: number): Promise<LegacyLayout> => {
+      const cached = v1LayoutCacheRef.current.get(seedNum);
+      if (cached) {
+        return cached;
+      }
+      const response = await sendWorkerRequest({
+        action: "describe",
+        seed: seedNum,
+      });
+      if (response.action !== "describe") {
+        throw new Error(
+          `Unexpected worker response action: ${response.action}`,
+        );
+      }
+      v1LayoutCacheRef.current.set(seedNum, response.layout);
+      return response.layout;
+    },
+    [sendWorkerRequest],
+  );
+
+  const registerPreviewUrl = useCallback((key: string, url: string) => {
+    let urls = previewUrlsByKeyRef.current.get(key);
+    if (!urls) {
+      urls = new Set();
+      previewUrlsByKeyRef.current.set(key, urls);
+    }
+    urls.add(url);
+  }, []);
+
+  const revokeUrlsForKey = useCallback((key: string) => {
+    const urls = previewUrlsByKeyRef.current.get(key);
+    if (!urls) return;
+    for (const url of urls) {
+      URL.revokeObjectURL(url);
+    }
+    previewUrlsByKeyRef.current.delete(key);
+  }, []);
+
   useEffect(() => {
+    const urlsByKey = previewUrlsByKeyRef.current;
+    const rasterCache = previewRasterCacheRef.current;
     return () => {
       disposeWorker("Flag worker terminated");
+      for (const urls of urlsByKey.values()) {
+        for (const url of urls) {
+          URL.revokeObjectURL(url);
+        }
+      }
+      urlsByKey.clear();
+      rasterCache.clear();
     };
   }, [disposeWorker]);
 
   useEffect(() => {
-    const gen = ++activeGenRef.current;
+    activeBatchKeyRef.current = batchKey;
+    previewRasterCacheRef.current.clear();
+  }, [batchKey]);
+
+  useEffect(() => {
+    activePreviewKeyRef.current = previewKey;
+    startedJobsRef.current.clear();
+    return () => {
+      revokeUrlsForKey(previewKey);
+    };
+  }, [previewKey, revokeUrlsForKey]);
+
+  // Effect 1: Stream the ordered batch of flags for the current applied seed, count, and dimensions.
+  useEffect(() => {
+    const gen = ++batchGenRef.current;
+    const controller = new AbortController();
     let cancelled = false;
-    const isStale = () => cancelled || activeGenRef.current !== gen;
-    const targetSeed = appliedSeed.seed;
-    const targetLabel = appliedSeed.label;
+    const isStale = () =>
+      cancelled ||
+      batchGenRef.current !== gen ||
+      activeBatchKeyRef.current !== batchKey;
 
-    async function runPipeline() {
+    async function runBatch() {
       const size: FlagSize = { width, height };
-      const rasterKey = `${seedKey}:${width}x${height}`;
-      let base = baseRasterCacheRef.current;
-
-      if (!base || base.key !== rasterKey) {
-        let svg: string;
-        if (targetSeed.version === "v1") {
-          let layout = v1LayoutCacheRef.current.get(targetSeed.value);
-          if (!layout) {
-            const descResponse = await sendWorkerRequest({
-              action: "describe",
-              seed: targetSeed.value,
-            });
-            if (isStale()) return;
-            if (descResponse.action !== "describe") {
-              throw new Error(`Unexpected worker response action: ${descResponse.action}`);
-            }
-            layout = descResponse.layout;
-            v1LayoutCacheRef.current.set(targetSeed.value, layout);
-          }
-          const design = renderLegacyDesign(layout, size);
-          svg = renderFlagSvg(design);
-        } else {
-          const design = await generateFlag(targetSeed, size);
-          if (isStale()) return;
-          svg = renderFlagSvg(design, flagSymbols);
-        }
-
-        const rasterized = await rasterizeFlag(svg, size);
-        if (isStale()) return;
-        base = {
-          key: rasterKey,
-          svg,
-          pixels: new Uint8ClampedArray(rasterized.data),
-        };
-        baseRasterCacheRef.current = base;
-      }
-
-      // Copy into a dedicated buffer because transferring detaches the underlying ArrayBuffer.
-      const pixelCopy = new Uint8ClampedArray(base.pixels);
-      const effectsResponse = await sendWorkerRequest(
+      for await (const flag of generateFlagBatch(
         {
-          action: "effects",
+          rootSeed: appliedBatch.rootSeed,
+          count: appliedBatch.count,
           size,
-          pixels: pixelCopy.buffer,
-          fabric: enableFabric,
-          filter,
         },
-        [pixelCopy.buffer],
-      );
+        describeLegacy,
+        controller.signal,
+      )) {
+        if (isStale()) return;
+        setBatchRunState((prev) => {
+          const flags = prev.key === batchKey ? [...prev.flags, flag] : [flag];
+          return { key: batchKey, flags, done: false, error: null };
+        });
+      }
+
       if (isStale()) return;
-      if (effectsResponse.action !== "effects") {
-        throw new Error(`Unexpected worker response action: ${effectsResponse.action}`);
-      }
-
-      const expectedBytes = width * height * 4;
-      if (effectsResponse.pixels.byteLength !== expectedBytes) {
-        throw new Error(
-          `Worker returned ${effectsResponse.pixels.byteLength} bytes, expected ${expectedBytes}`,
-        );
-      }
-
-      const canvas = canvasRef.current;
-      if (!canvas) {
-        throw new Error("Preview canvas is unavailable");
-      }
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) {
-        throw new Error("Failed to obtain 2D canvas context");
-      }
-      const output = new ImageData(
-        new Uint8ClampedArray(effectsResponse.pixels),
-        width,
-        height,
-      );
-      ctx.putImageData(output, 0, 0);
-
-      setPipelineError(null);
-      setCompletedResult({
-        key: currentKey,
-        seedLabel: targetLabel,
-        width,
-        height,
-        svg: base.svg,
-      });
+      setBatchRunState((prev) => ({
+        key: batchKey,
+        flags: prev.key === batchKey ? prev.flags : [],
+        done: true,
+        error: null,
+      }));
     }
 
-    runPipeline().catch((err: unknown) => {
-      if (isStale()) return;
-      setPipelineError({
-        key: currentKey,
-        message: err instanceof Error ? err.message : String(err),
-      });
+    runBatch().catch((err: unknown) => {
+      if (isStale() || controller.signal.aborted) return;
+      const message = err instanceof Error ? err.message : String(err);
+      setBatchRunState((prev) => ({
+        key: batchKey,
+        flags: prev.key === batchKey ? prev.flags : [],
+        done: true,
+        error: message,
+      }));
     });
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
+  }, [batchKey, appliedBatch, width, height, describeLegacy]);
+
+  // Effect 2: Render card previews (direct flat SVG URLs, or preview-resolution effects capped at 2 jobs).
+  useEffect(() => {
+    const needsEffects = enableFabric || filter !== "none";
+    const previewSize = computePreviewSize({ width, height });
+
+    const setCardEntry = (cardKey: string, entry: PreviewEntry) => {
+      setPreviewRunState((prev) => {
+        const baseEntries = prev.key === previewKey ? prev.entries : {};
+        return {
+          key: previewKey,
+          entries: { ...baseEntries, [cardKey]: entry },
+        };
+      });
+    };
+
+    activeBatch.flags.forEach((flag, index) => {
+      const cardKey = `${index}:${flag.seedLabel}`;
+      const jobId = `${previewKey}|${cardKey}`;
+      const retryCount = cardRetryMap[cardKey] ?? 0;
+      if (startedJobsRef.current.get(jobId) === retryCount) {
+        return;
+      }
+      startedJobsRef.current.set(jobId, retryCount);
+
+      if (!needsEffects) {
+        void Promise.resolve().then(() => {
+          if (activePreviewKeyRef.current !== previewKey) return;
+          const svgBlob = new Blob([flag.svg], {
+            type: "image/svg+xml;charset=utf-8",
+          });
+          const url = URL.createObjectURL(svgBlob);
+          if (activePreviewKeyRef.current !== previewKey) {
+            URL.revokeObjectURL(url);
+            return;
+          }
+          registerPreviewUrl(previewKey, url);
+          setCardEntry(cardKey, { status: "ready", url });
+        });
+        return;
+      }
+
+      void enqueueRasterRef
+        .current("normal", async () => {
+          if (activePreviewKeyRef.current !== previewKey) return;
+
+          const rasterCacheKey = `${flag.seedLabel}|${previewSize.width}x${previewSize.height}`;
+          let basePixels = previewRasterCacheRef.current.get(rasterCacheKey);
+          if (!basePixels) {
+            const rasterized = await rasterizeFlag(flag.svg, previewSize);
+            if (activePreviewKeyRef.current !== previewKey) return;
+            basePixels = new Uint8ClampedArray(rasterized.data);
+            previewRasterCacheRef.current.set(rasterCacheKey, basePixels);
+          }
+
+          // Copy into a dedicated buffer because worker transfer detaches the ArrayBuffer.
+          const pixelCopy = new Uint8ClampedArray(basePixels);
+          const effectsResponse = await sendWorkerRequest(
+            {
+              action: "effects",
+              size: previewSize,
+              pixels: pixelCopy.buffer,
+              fabric: enableFabric,
+              filter,
+            },
+            [pixelCopy.buffer],
+          );
+          if (activePreviewKeyRef.current !== previewKey) return;
+          if (effectsResponse.action !== "effects") {
+            throw new Error(
+              `Unexpected worker response action: ${effectsResponse.action}`,
+            );
+          }
+
+          const expectedBytes = previewSize.width * previewSize.height * 4;
+          if (effectsResponse.pixels.byteLength !== expectedBytes) {
+            throw new Error(
+              `Worker returned ${effectsResponse.pixels.byteLength} bytes, expected ${expectedBytes}`,
+            );
+          }
+
+          const pngBlob = await renderPixelsToPngBlob(
+            new Uint8ClampedArray(effectsResponse.pixels),
+            previewSize,
+          );
+          if (activePreviewKeyRef.current !== previewKey) return;
+
+          const url = URL.createObjectURL(pngBlob);
+          if (activePreviewKeyRef.current !== previewKey) {
+            URL.revokeObjectURL(url);
+            return;
+          }
+          registerPreviewUrl(previewKey, url);
+          setCardEntry(cardKey, { status: "ready", url });
+        })
+        .catch((err: unknown) => {
+          if (activePreviewKeyRef.current !== previewKey) return;
+          const message = err instanceof Error ? err.message : String(err);
+          setCardEntry(cardKey, { status: "error", message });
+        });
+    });
   }, [
-    currentKey,
-    seedKey,
-    appliedSeed,
+    previewKey,
+    activeBatch.flags,
     width,
     height,
     enableFabric,
     filter,
+    cardRetryMap,
     sendWorkerRequest,
+    registerPreviewUrl,
   ]);
 
-  const applySeedString = useCallback((rawInput: string) => {
-    const parsed = parseSeed(rawInput);
-    if (!parsed.ok) {
-      setSeedError(parsed.error);
-      return;
-    }
-    setSeedError(null);
-    const label =
-      parsed.seed.version === "v1" ? String(parsed.seed.value) : parsed.seed.value;
-    setAppliedSeed((prev) => ({
-      seed: parsed.seed,
-      label,
-      seq: prev.seq + 1,
-    }));
-  }, []);
+  const applyBatchInputs = useCallback(
+    (rawSeed: string, rawCount: string) => {
+      const parsedSeed = parseSeed(rawSeed);
+      if (!parsedSeed.ok) {
+        setInputError(parsedSeed.error);
+        return;
+      }
+      const parsedCount = parseBatchCount(rawCount);
+      if (!parsedCount.ok) {
+        setInputError(parsedCount.error);
+        return;
+      }
 
-  const handleSeedSubmit = useCallback(
-    (e: FormEvent<HTMLFormElement>) => {
-      e.preventDefault();
-      applySeedString(seedText);
+      setInputError(null);
+      setExportError(null);
+      setCardRetryMap({});
+      const seedLabel =
+        parsedSeed.seed.version === "v1"
+          ? String(parsedSeed.seed.value)
+          : parsedSeed.seed.value;
+      setAppliedBatch((prev) => ({
+        rootSeed: parsedSeed.seed,
+        seedLabel,
+        count: parsedCount.count,
+        seq: prev.seq + 1,
+      }));
     },
-    [applySeedString, seedText],
+    [],
   );
 
-  const generate = useCallback(() => {
-    const next = createRandomSeed();
-    setSeedText(next);
-    applySeedString(next);
-  }, [applySeedString]);
+  const handleBatchSubmit = useCallback(
+    (e: FormEvent<HTMLFormElement>) => {
+      e.preventDefault();
+      applyBatchInputs(seedText, countText);
+    },
+    [applyBatchInputs, seedText, countText],
+  );
 
-  const retry = useCallback(() => {
-    if (seedError !== null) {
-      applySeedString(seedText);
+  const handleGenerate = useCallback(() => {
+    const parsedCount = parseBatchCount(countText);
+    if (!parsedCount.ok) {
+      setInputError(parsedCount.error);
       return;
     }
-    setPipelineError(null);
+    const nextSeed = createRandomSeed("v3");
+    const parsedSeed = parseSeed(nextSeed);
+    if (!parsedSeed.ok) {
+      setInputError(parsedSeed.error);
+      return;
+    }
+
+    setSeedText(nextSeed);
+    setInputError(null);
+    setExportError(null);
+    setCardRetryMap({});
+    setAppliedBatch((prev) => ({
+      rootSeed: parsedSeed.seed,
+      seedLabel: nextSeed,
+      count: parsedCount.count,
+      seq: prev.seq + 1,
+    }));
+  }, [countText]);
+
+  const handleRetryBanner = useCallback(() => {
+    if (inputError !== null) {
+      applyBatchInputs(seedText, countText);
+      return;
+    }
+    setExportError(null);
+    setCardRetryMap({});
     setRetryToken((n) => n + 1);
-  }, [seedError, applySeedString, seedText]);
+  }, [inputError, applyBatchInputs, seedText, countText]);
 
-  const exportPng = useCallback(() => {
-    if (!canExport || !completedResult) return;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const slug = safeSeedFilenamePart(completedResult.seedLabel);
-    triggerDownload(canvas.toDataURL("image/png"), `flag-${slug}.png`);
-  }, [canExport, completedResult]);
+  const handleCardRetry = useCallback(
+    (flag: BatchFlag) => {
+      const targetKeys: string[] = [];
+      activeBatch.flags.forEach((item, index) => {
+        if (item === flag || item.seedLabel === flag.seedLabel) {
+          targetKeys.push(`${index}:${item.seedLabel}`);
+        }
+      });
+      if (targetKeys.length === 0) return;
 
-  const exportSvg = useCallback(() => {
-    if (!canExport || !completedResult) return;
-    const blob = new Blob([completedResult.svg], {
-      type: "image/svg+xml;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const slug = safeSeedFilenamePart(completedResult.seedLabel);
-    triggerDownload(url, `flag-${slug}-flat.svg`);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }, [canExport, completedResult]);
+      setPreviewRunState((prev) => {
+        if (prev.key !== previewKey) return prev;
+        const nextEntries = { ...prev.entries };
+        for (const key of targetKeys) {
+          delete nextEntries[key];
+        }
+        return { key: previewKey, entries: nextEntries };
+      });
+      setCardRetryMap((prev) => {
+        const next = { ...prev };
+        for (const key of targetKeys) {
+          next[key] = (next[key] ?? 0) + 1;
+        }
+        return next;
+      });
+    },
+    [activeBatch.flags, previewKey],
+  );
+
+  const handlePngExport = useCallback(
+    async (flag: BatchFlag): Promise<void> => {
+      const capturedPreviewKey = previewKey;
+      const targetSize: FlagSize = { width, height };
+      const targetFabric = enableFabric;
+      const targetFilter = filter;
+      const isStale = () => activePreviewKeyRef.current !== capturedPreviewKey;
+
+      if (isStale()) return;
+
+      try {
+        await enqueueRasterRef.current("high", async () => {
+          if (isStale()) return;
+
+          const rasterized = await rasterizeFlag(flag.svg, targetSize);
+          if (isStale()) return;
+
+          let outputPixels = new Uint8ClampedArray(rasterized.data);
+          if (targetFabric || targetFilter !== "none") {
+            const pixelCopy = new Uint8ClampedArray(rasterized.data);
+            const effectsResponse = await sendWorkerRequest(
+              {
+                action: "effects",
+                size: targetSize,
+                pixels: pixelCopy.buffer,
+                fabric: targetFabric,
+                filter: targetFilter,
+              },
+              [pixelCopy.buffer],
+            );
+            if (isStale()) return;
+            if (effectsResponse.action !== "effects") {
+              throw new Error(
+                `Unexpected worker response action: ${effectsResponse.action}`,
+              );
+            }
+            const expectedBytes = targetSize.width * targetSize.height * 4;
+            if (effectsResponse.pixels.byteLength !== expectedBytes) {
+              throw new Error(
+                `Worker returned ${effectsResponse.pixels.byteLength} bytes, expected ${expectedBytes}`,
+              );
+            }
+            outputPixels = new Uint8ClampedArray(effectsResponse.pixels);
+          }
+
+          const pngBlob = await renderPixelsToPngBlob(outputPixels, targetSize);
+          if (isStale()) return;
+
+          const url = URL.createObjectURL(pngBlob);
+          let downloaded = false;
+          try {
+            if (isStale()) return;
+            const slug = safeSeedFilenamePart(flag.seedLabel);
+            triggerDownload(url, `flag-${slug}.png`);
+            downloaded = true;
+          } finally {
+            if (!downloaded) {
+              URL.revokeObjectURL(url);
+            } else {
+              setTimeout(() => URL.revokeObjectURL(url), 1000);
+            }
+          }
+        });
+
+        if (!isStale()) {
+          setExportError(null);
+        }
+      } catch (err: unknown) {
+        if (!isStale()) {
+          setExportError(err instanceof Error ? err.message : String(err));
+        }
+      }
+    },
+    [previewKey, width, height, enableFabric, filter, sendWorkerRequest],
+  );
+
+  const handleSvgExport = useCallback(
+    (flag: BatchFlag) => {
+      if (activeBatchKeyRef.current !== batchKey) return;
+      const blob = new Blob([flag.svg], {
+        type: "image/svg+xml;charset=utf-8",
+      });
+      const url = URL.createObjectURL(blob);
+      let downloaded = false;
+      try {
+        if (activeBatchKeyRef.current !== batchKey) return;
+        const slug = safeSeedFilenamePart(flag.seedLabel);
+        triggerDownload(url, `flag-${slug}-flat.svg`);
+        downloaded = true;
+      } finally {
+        if (!downloaded) {
+          URL.revokeObjectURL(url);
+        } else {
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+      }
+    },
+    [batchKey],
+  );
+
+  const hasPendingCards = cards.some((card) => card.status === "pending");
+  const hasCardErrors = cards.some((card) => card.status === "error");
+  const isBatchPending = !activeBatch.done || hasPendingCards;
+  const bannerError = inputError ?? activeBatch.error ?? exportError;
+
+  const statusMessage = useMemo(() => {
+    if (inputError) return inputError;
+    if (exportError) return `Export error: ${exportError}`;
+    if (activeBatch.error) {
+      return `Batch stopped after ${activeBatch.flags.length} of ${appliedBatch.count}: ${activeBatch.error}`;
+    }
+    if (!activeBatch.done) {
+      return `Generating batch (${activeBatch.flags.length}/${appliedBatch.count})…`;
+    }
+    if (hasPendingCards) {
+      const readyCount = cards.filter((c) => c.status === "ready").length;
+      return `Rendering previews (${readyCount}/${cards.length})…`;
+    }
+    if (hasCardErrors) {
+      return `Generated ${cards.length} ${cards.length === 1 ? "flag" : "flags"} with preview errors.`;
+    }
+    return `Ready: ${cards.length} ${cards.length === 1 ? "flag" : "flags"} from seed ${appliedBatch.seedLabel}.`;
+  }, [
+    inputError,
+    exportError,
+    activeBatch.error,
+    activeBatch.flags.length,
+    activeBatch.done,
+    appliedBatch.count,
+    appliedBatch.seedLabel,
+    hasPendingCards,
+    hasCardErrors,
+    cards,
+  ]);
 
   return (
     <div className="app">
       <h1>Flag Generator</h1>
+
       <div className="controls">
         <label>
           Width: {width}
@@ -394,26 +832,54 @@ function App() {
             onChange={(e) => setHeight(Number(e.target.value))}
           />
         </label>
-        <form className="seed-form" onSubmit={handleSeedSubmit}>
-          <label htmlFor="seed-input">Seed ({appliedSeed.seed.version})</label>
-          <div className="seed-row">
+
+        <form className="seed-form" onSubmit={handleBatchSubmit}>
+          <div className="seed-field">
+            <label htmlFor="seed-input">
+              Seed ({appliedBatch.rootSeed.version})
+            </label>
             <input
               id="seed-input"
               type="text"
               value={seedText}
               onChange={(e) => setSeedText(e.target.value)}
-              placeholder="e.g. v2:42, Czechia, or 0..1000000"
+              placeholder="e.g. v3:42, v2:42, Czechia, or 0..1000000"
             />
+          </div>
+
+          <div className="count-field">
+            <label htmlFor="batch-count-input">Batch count (1–10)</label>
+            <input
+              id="batch-count-input"
+              type="text"
+              inputMode="numeric"
+              value={countText}
+              onChange={(e) => setCountText(e.target.value)}
+            />
+          </div>
+
+          <div className="form-actions">
             <button type="submit" className="apply">
               Apply
             </button>
+            <button
+              type="button"
+              className="generate"
+              onClick={handleGenerate}
+            >
+              {isBatchPending ? "Generating…" : "🎲 Generate"}
+            </button>
           </div>
         </form>
+
         <label>
           Filter:
           <select
             value={filter}
-            onChange={(e) => setFilter(e.target.value as FilterType)}
+            onChange={(e) => {
+              setFilter(e.target.value as FilterType);
+              setPreviewToken((n) => n + 1);
+            }}
           >
             <option value="none">None</option>
             <option value="grayscale">Grayscale</option>
@@ -421,45 +887,49 @@ function App() {
             <option value="vignette">Vignette</option>
           </select>
         </label>
+
         <label className="toggle">
           <input
             type="checkbox"
             checked={enableFabric}
-            onChange={(e) => setEnableFabric(e.target.checked)}
+            onChange={(e) => {
+              setEnableFabric(e.target.checked);
+              setPreviewToken((n) => n + 1);
+            }}
           />
           Enable 3D Fabric Effect
         </label>
       </div>
-      <div className="actions">
-        <button type="button" onClick={generate}>
-          {processing ? "Processing…" : "🎲 Generate"}
-        </button>
-        <button
-          type="button"
-          onClick={exportPng}
-          disabled={!canExport}
-          className="export"
-        >
-          ⬇️ Export PNG
-        </button>
-        <button
-          type="button"
-          onClick={exportSvg}
-          disabled={!canExport}
-          className="export"
-        >
-          ⬇️ Export SVG (Flat)
-        </button>
-      </div>
-      {error && (
+
+      <p
+        className="batch-status"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        {statusMessage}
+      </p>
+
+      {bannerError && (
         <div className="error-banner" role="alert">
-          <p className="error">{error}</p>
-          <button type="button" onClick={retry} className="retry">
+          <p className="error">{bannerError}</p>
+          <button
+            type="button"
+            onClick={handleRetryBanner}
+            className="retry"
+          >
             Retry
           </button>
         </div>
       )}
-      <canvas ref={canvasRef} className="canvas" />
+
+      <FlagGallery
+        cards={cards}
+        pending={isBatchPending}
+        onPng={handlePngExport}
+        onSvg={handleSvgExport}
+        onRetry={handleCardRetry}
+      />
     </div>
   );
 }
