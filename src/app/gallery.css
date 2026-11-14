@@ -54,8 +54,17 @@
 }
 
 @media (min-width: 640px) {
+  /* Query remaining flex height from .gallery-grid--single (at 100% of .gallery)
+     so single-flag previews never rely on a hardcoded deduction for wrapped controls. */
+  .gallery-grid.gallery-grid--single {
+    height: 100%;
+    width: 100%;
+    align-content: start;
+    container-type: size;
+  }
+
   .gallery-grid--single .gallery-card-media {
-    --flag-max-h: clamp(180px, calc(100dvh - 440px), 440px);
+    --flag-max-h: clamp(64px, calc(100cqh - 2.15rem - 48px), 440px);
   }
 }
 
