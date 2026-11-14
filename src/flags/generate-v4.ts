@@ -47,6 +47,10 @@ const MIN_SYMBOL_CONTRAST = 3.0;
 const DENSE_VISIBLE_GRID_COLS = 96;
 const DENSE_VISIBLE_GRID_ROWS = 64;
 
+// Within any family that has both motif-bearing and motif-less compositions at a given
+// colorCount, steer sampling toward motif-bearing layouts so plain templates stay ~16% overall.
+const MOTIF_COMPOSITION_WEIGHT = 0.82;
+
 export const V4_COLOR_COUNT_WEIGHTS: readonly (readonly [V4ColorCount, number])[] = [
   [2, 0.42],
   [3, 0.45],
@@ -57,6 +61,8 @@ export const V4_COLOR_COUNT_WEIGHTS: readonly (readonly [V4ColorCount, number])[
 type EligibleFamilyGroup = Readonly<{
   family: string;
   compositions: readonly V4Composition[];
+  motifCompositions: readonly V4Composition[];
+  plainCompositions: readonly V4Composition[];
 }>;
 
 const COMPOSITIONS_BY_ID: ReadonlyMap<string, V4Composition> = new Map(
@@ -96,18 +102,37 @@ const STATIC_RESERVE_PALETTES: readonly Readonly<Record<V4ColorRole, string>>[] 
   },
 ];
 
+function isMotifComposition(comp: V4Composition, colorCount: V4ColorCount): boolean {
+  const probeRng = new Xoshiro128StarStar([0x12345678, 0x9abcdef0, 0x0fedcba9, 0x87654321]);
+  const layout = comp.sample(colorCount, probeRng)(CANONICAL_EVAL_SIZE);
+  return layout.shapes.some((shape) => shape.kind === 'symbol');
+}
+
 function buildFamilyGroups(colorCount: V4ColorCount): readonly EligibleFamilyGroup[] {
-  const byFamily = new Map<string, V4Composition[]>();
+  const byFamily = new Map<
+    string,
+    { compositions: V4Composition[]; motifCompositions: V4Composition[]; plainCompositions: V4Composition[] }
+  >();
   for (const comp of V4_COMPOSITIONS) {
     if (!comp.colorCounts.includes(colorCount)) continue;
-    let list = byFamily.get(comp.family);
-    if (!list) {
-      list = [];
-      byFamily.set(comp.family, list);
+    let entry = byFamily.get(comp.family);
+    if (!entry) {
+      entry = { compositions: [], motifCompositions: [], plainCompositions: [] };
+      byFamily.set(comp.family, entry);
     }
-    list.push(comp);
+    entry.compositions.push(comp);
+    if (isMotifComposition(comp, colorCount)) {
+      entry.motifCompositions.push(comp);
+    } else {
+      entry.plainCompositions.push(comp);
+    }
   }
-  return Array.from(byFamily, ([family, compositions]) => ({ family, compositions }));
+  return Array.from(byFamily, ([family, entry]) => ({
+    family,
+    compositions: entry.compositions,
+    motifCompositions: entry.motifCompositions,
+    plainCompositions: entry.plainCompositions,
+  }));
 }
 
 function normalizeV4SeedValue(seed: V4Seed): string {
@@ -139,6 +164,12 @@ function pickBalancedComposition(
 ): V4Composition {
   const groups = ELIGIBLE_FAMILY_GROUPS[colorCount];
   const group = rng.pick(groups);
+  if (group.motifCompositions.length > 0 && group.plainCompositions.length > 0) {
+    const pool = rng.chance(MOTIF_COMPOSITION_WEIGHT)
+      ? group.motifCompositions
+      : group.plainCompositions;
+    return rng.pick(pool);
+  }
   return rng.pick(group.compositions);
 }
 

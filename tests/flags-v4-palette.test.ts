@@ -267,3 +267,67 @@ test('isValidV4Palette rejects duplicate colors, low focal contrast, and muddy n
     false,
   );
 });
+
+test('createV4Palette keeps dominant field across rich chromatic bands instead of neutral endpoints', async () => {
+  const sampleCount = 240;
+  const states = await Promise.all(
+    Array.from({ length: sampleCount }, (_, i) =>
+      seedState({ version: 'v4', value: `v4:palette-chromatic-${i}` }),
+    ),
+  );
+
+  // Check both non-hub (count=2) and focal-hub (count=3: motif focal vs field & secondary).
+  for (const count of [2, 3, 4, 5] as const) {
+    const request = REQUESTS_BY_COUNT[count];
+    const fieldLabs: ReturnType<typeof hexToOklab>[] = [];
+    let chromaticFields = 0;
+    let deepOrDarkMid = 0;
+    let midBand = 0;
+    let lightMidBand = 0;
+    let endpointFields = 0;
+
+    for (const state of states) {
+      const palette = createV4Palette(request, createRng(state));
+      const lab = hexToOklab(palette.field!);
+      const chroma = Math.hypot(lab.a, lab.b);
+      fieldLabs.push(lab);
+
+      if (lab.l < 0.22 || lab.l > 0.92) {
+        endpointFields++;
+      } else {
+        if (lab.l < 0.48) deepOrDarkMid++;
+        else if (lab.l < 0.68) midBand++;
+        else lightMidBand++;
+      }
+      if (lab.l >= 0.22 && lab.l <= 0.92 && chroma >= 0.05) {
+        chromaticFields++;
+      }
+    }
+
+    assert.ok(
+      chromaticFields / sampleCount >= 0.8,
+      `count=${count}: expected >= 80% chromatic fields, got ${chromaticFields}/${sampleCount}`,
+    );
+    assert.ok(
+      endpointFields / sampleCount <= 0.15,
+      `count=${count}: expected <= 15% endpoint fields, got ${endpointFields}/${sampleCount}`,
+    );
+    assert.ok(deepOrDarkMid >= 40, `count=${count}: expected deep/darkMid fields, got ${deepOrDarkMid}`);
+    assert.ok(midBand >= 30, `count=${count}: expected mid-band fields, got ${midBand}`);
+    assert.ok(lightMidBand >= 15, `count=${count}: expected lightMid fields, got ${lightMidBand}`);
+
+    let closePairs = 0;
+    const totalPairs = (sampleCount * (sampleCount - 1)) / 2;
+    for (let i = 0; i < sampleCount; i++) {
+      for (let j = i + 1; j < sampleCount; j++) {
+        if (oklabDistance(fieldLabs[i], fieldLabs[j]) < 0.05) {
+          closePairs++;
+        }
+      }
+    }
+    assert.ok(
+      closePairs / totalPairs < 0.05,
+      `count=${count}: expected < 5% field OKLab collisions (<0.05), got ${((closePairs / totalPairs) * 100).toFixed(2)}%`,
+    );
+  }
+});

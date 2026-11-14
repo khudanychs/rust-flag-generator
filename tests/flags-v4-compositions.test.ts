@@ -783,6 +783,22 @@ test('all V4_COMPOSITIONS produce 100% canvas coverage, exact visible roles, val
       `Expected >= 12 compositions supporting colorCount=${count}, got ${colorCountsSupported[count]}`,
     );
   }
+
+  // Every structural family must have at least one 2-color motif-bearing composition.
+  const twoColorMotifFamilies = new Set<string>();
+  for (let compIdx = 0; compIdx < V4_COMPOSITIONS.length; compIdx++) {
+    const comp = V4_COMPOSITIONS[compIdx];
+    if (!comp.colorCounts.includes(2)) continue;
+    const layout = comp.sample(2, makeTestRng(compIdx + 777))(TEST_SIZES[0]);
+    if (layout.shapes.some((s) => s.kind === 'symbol')) {
+      twoColorMotifFamilies.add(comp.family);
+    }
+  }
+  assert.equal(
+    twoColorMotifFamilies.size,
+    9,
+    `Expected all 9 families to support 2-color motif-bearing compositions, got ${twoColorMotifFamilies.size}`,
+  );
 });
 
 test('32px motif rasterization legibility and ASSET_CREDITS provenance across all reachable catalog symbols', () => {

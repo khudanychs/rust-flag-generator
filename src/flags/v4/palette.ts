@@ -24,7 +24,7 @@ export type OklabColor = Readonly<{
 }>;
 
 type LinearRgb = readonly [number, number, number];
-type LightnessBand = 'veryDark' | 'darkMid' | 'mid' | 'lightMid' | 'veryLight';
+type LightnessBand = 'veryDark' | 'deep' | 'darkMid' | 'mid' | 'lightMid' | 'veryLight';
 type HarmonyKind = 'analogous' | 'complementary' | 'split-complementary' | 'triadic';
 
 // CSS Color 4 local-MINDE gamut mapping constants.
@@ -43,27 +43,39 @@ const STRICT_SOFT_ATTEMPTS = 32;
 
 const ALL_BANDS: readonly LightnessBand[] = [
   'veryDark',
+  'deep',
   'darkMid',
   'mid',
   'lightMid',
   'veryLight',
 ];
 
-const BAND_RANK: Readonly<Record<LightnessBand, number>> = {
-  veryDark: 0,
-  darkMid: 1,
-  mid: 2,
-  lightMid: 3,
-  veryLight: 4,
-};
-
 const BAND_RANGES: Readonly<Record<LightnessBand, readonly [number, number]>> = {
-  veryDark: [0.13, 0.22],
-  darkMid: [0.34, 0.45],
-  mid: [0.53, 0.61],
-  lightMid: [0.74, 0.85],
+  veryDark: [0.13, 0.19],
+  deep: [0.24, 0.34],
+  darkMid: [0.35, 0.44],
+  mid: [0.52, 0.61],
+  lightMid: [0.74, 0.86],
   veryLight: [0.95, 0.99],
 };
+
+// Band pairs that reliably achieve >= 3.0:1 WCAG contrast across hues (note: deep vs mid
+// separates cleanly as a neighbor pair, not as a 3:1 focal pair).
+const FOCAL_COMPATIBLE_BANDS: Readonly<Record<LightnessBand, readonly LightnessBand[]>> = {
+  veryDark: ['veryLight', 'lightMid', 'mid'],
+  deep: ['veryLight', 'lightMid'],
+  darkMid: ['veryLight', 'lightMid'],
+  mid: ['veryLight', 'veryDark'],
+  lightMid: ['veryDark', 'deep', 'darkMid'],
+  veryLight: ['veryDark', 'deep', 'darkMid', 'mid'],
+};
+
+const CHROMATIC_BANDS: ReadonlySet<LightnessBand> = new Set([
+  'deep',
+  'darkMid',
+  'mid',
+  'lightMid',
+]);
 
 // Curated OKLCH fallback palettes per role count, converted deterministically via oklchToHex
 // so fallback outputs share the exact same CSS Color 4 pipeline and pass K5/focal constraints.
@@ -391,32 +403,88 @@ export function isValidV4Palette(
 }
 
 function hasStrongBandSeparation(a: LightnessBand, b: LightnessBand): boolean {
-  return Math.abs(BAND_RANK[a] - BAND_RANK[b]) >= 2;
+  return FOCAL_COMPATIBLE_BANDS[a].includes(b);
 }
 
 function chooseContrastingBand(
   anchor: LightnessBand,
   used: ReadonlySet<LightnessBand>,
+  preferChromatic: boolean,
 ): LightnessBand {
-  const preferredOrder: readonly LightnessBand[] =
-    BAND_RANK[anchor] <= 1
-      ? ['veryLight', 'lightMid', 'mid', 'darkMid', 'veryDark']
-      : BAND_RANK[anchor] >= 3
-        ? ['veryDark', 'darkMid', 'mid', 'lightMid', 'veryLight']
-        : ['veryLight', 'veryDark', 'lightMid', 'darkMid', 'mid'];
-
-  for (const candidate of preferredOrder) {
-    if (hasStrongBandSeparation(anchor, candidate) && !used.has(candidate)) {
+  const candidates = FOCAL_COMPATIBLE_BANDS[anchor];
+  if (preferChromatic) {
+    for (const candidate of candidates) {
+      if (CHROMATIC_BANDS.has(candidate) && !used.has(candidate)) {
+        return candidate;
+      }
+    }
+    for (const candidate of candidates) {
+      if (CHROMATIC_BANDS.has(candidate)) {
+        return candidate;
+      }
+    }
+  }
+  for (const candidate of candidates) {
+    if (!used.has(candidate)) {
       return candidate;
     }
   }
-  for (const candidate of preferredOrder) {
-    if (hasStrongBandSeparation(anchor, candidate)) {
-      return candidate;
-    }
-  }
-  return BAND_RANK[anchor] <= 2 ? 'veryLight' : 'veryDark';
+  return candidates[0];
 }
+
+function pickWeightedBand(
+  rng: Xoshiro128StarStar,
+  choices: readonly (readonly [LightnessBand, number])[],
+): LightnessBand {
+  const roll = rng.nextFloat();
+  let cumulative = 0;
+  for (const [band, weight] of choices) {
+    cumulative += weight;
+    if (roll < cumulative) {
+      return band;
+    }
+  }
+  return choices[choices.length - 1][0];
+}
+
+// Keep dominant field colors across rich chromatic bands (~92%) while reserving
+// veryDark / veryLight primarily for secondary, motif, accent, and trim roles.
+const DARK_FIELD_BANDS: readonly (readonly [LightnessBand, number])[] = [
+  ['deep', 0.38],
+  ['darkMid', 0.40],
+  ['mid', 0.16],
+  ['veryDark', 0.06],
+];
+
+const LIGHT_FIELD_BANDS: readonly (readonly [LightnessBand, number])[] = [
+  ['mid', 0.42],
+  ['lightMid', 0.48],
+  ['veryLight', 0.10],
+];
+
+function pickFieldBand(fieldIsDark: boolean, rng: Xoshiro128StarStar): LightnessBand {
+  return pickWeightedBand(rng, fieldIsDark ? DARK_FIELD_BANDS : LIGHT_FIELD_BANDS);
+}
+
+// Ordered follow-up bands for additional focal partners so neighbors stay separated
+// (avoiding adjacent deep/darkMid pairs that lack 1.65:1 neighbor contrast).
+const DARK_PARTNER_FOLLOWUP: Readonly<Record<LightnessBand, readonly LightnessBand[]>> = {
+  deep: ['mid', 'veryDark', 'darkMid'],
+  darkMid: ['veryDark', 'deep', 'mid'],
+  mid: ['deep', 'veryDark', 'darkMid'],
+  veryDark: ['mid', 'darkMid', 'deep'],
+  lightMid: ['deep', 'darkMid', 'veryDark'],
+  veryLight: ['deep', 'darkMid', 'veryDark'],
+};
+
+const LIGHT_PARTNER_FOLLOWUP: Readonly<Record<LightnessBand, readonly LightnessBand[]>> = {
+  lightMid: ['mid', 'veryLight'],
+  mid: ['lightMid', 'veryLight'],
+  veryLight: ['mid', 'lightMid'],
+  veryDark: ['lightMid', 'mid', 'veryLight'],
+  deep: ['lightMid', 'mid', 'veryLight'],
+  darkMid: ['lightMid', 'mid', 'veryLight'],
+};
 
 function pickInitialBands(
   roles: readonly V4ColorRole[],
@@ -429,7 +497,7 @@ function pickInitialBands(
   const roleSet = new Set(roles);
 
   // Count focal degree per role so hub roles (e.g., motif straddling field + secondary)
-  // take an extreme contrast pole while their focal partners stay on the opposite half.
+  // sit at a high-contrast anchor while field still spans chromatic OKLCH bands.
   const focalNeighbors = new Map<V4ColorRole, Set<V4ColorRole>>();
   for (const role of roles) {
     focalNeighbors.set(role, new Set());
@@ -452,82 +520,149 @@ function pickInitialBands(
 
   if (focalHub !== null) {
     const hubPartners = focalNeighbors.get(focalHub)!;
-    // Choose whether the hub is veryLight (on dark/mid partners) or veryDark (on light/mid partners).
-    const fieldIsPartner = hubPartners.has('field');
-    const hubIsLight = fieldIsPartner ? fieldIsDark : !fieldIsDark;
-    bands.set(focalHub, hubIsLight ? 'veryLight' : 'veryDark');
+    if (focalHub === 'field') {
+      const fieldBand: LightnessBand = fieldIsDark
+        ? rng.chance(0.5)
+          ? 'deep'
+          : 'darkMid'
+        : rng.chance(0.85)
+          ? 'lightMid'
+          : 'veryLight';
+      bands.set('field', fieldBand);
+      const partnerPool = FOCAL_COMPATIBLE_BANDS[fieldBand];
+      const nonPartnerPool: readonly LightnessBand[] =
+        fieldBand === 'deep' || fieldBand === 'darkMid'
+          ? ['mid', 'lightMid', 'veryLight', 'veryDark']
+          : ['mid', 'deep', 'darkMid', 'veryDark'];
+      let partnerIdx = 0;
+      let otherIdx = 0;
+      for (const role of roles) {
+        if (role === 'field') continue;
+        if (hubPartners.has(role)) {
+          bands.set(role, partnerPool[partnerIdx % partnerPool.length]);
+          partnerIdx++;
+        } else {
+          bands.set(role, nonPartnerPool[otherIdx % nonPartnerPool.length]);
+          otherIdx++;
+        }
+      }
+    } else {
+      // Choose whether the hub is veryLight (on dark/mid partners) or veryDark (on light/mid partners).
+      const fieldIsPartner = hubPartners.has('field');
+      const hubIsLight = fieldIsPartner ? fieldIsDark : rng.chance(0.5);
+      bands.set(focalHub, hubIsLight ? 'veryLight' : 'veryDark');
 
-    const partnerBands: readonly LightnessBand[] = hubIsLight
-      ? ['veryDark', 'darkMid', 'mid']
-      : ['veryLight', 'lightMid', 'mid'];
-    const nonPartnerBands: readonly LightnessBand[] = hubIsLight
-      ? ['lightMid', 'mid', 'darkMid', 'veryDark']
-      : ['darkMid', 'mid', 'lightMid', 'veryLight'];
+      if (fieldIsPartner) {
+        bands.set('field', pickFieldBand(hubIsLight, rng));
+      } else if (roleSet.has('field')) {
+        bands.set('field', pickFieldBand(fieldIsDark, rng));
+      }
 
-    let partnerIdx = 0;
-    let otherIdx = 0;
-    for (const role of roles) {
-      if (role === focalHub) continue;
-      if (hubPartners.has(role)) {
-        bands.set(role, partnerBands[partnerIdx % partnerBands.length]);
-        partnerIdx++;
-      } else {
-        bands.set(role, nonPartnerBands[otherIdx % nonPartnerBands.length]);
-        otherIdx++;
+      const usedPartnerBands = new Set<LightnessBand>();
+      const fieldBand = bands.get('field');
+      if (fieldIsPartner && fieldBand) {
+        usedPartnerBands.add(fieldBand);
+      }
+
+      const partnerOrder: readonly LightnessBand[] = hubIsLight
+        ? fieldIsPartner && fieldBand
+          ? DARK_PARTNER_FOLLOWUP[fieldBand]
+          : rng.chance(0.5)
+            ? ['darkMid', 'mid', 'deep', 'veryDark']
+            : ['deep', 'mid', 'darkMid', 'veryDark']
+        : fieldIsPartner && fieldBand
+          ? LIGHT_PARTNER_FOLLOWUP[fieldBand]
+          : rng.chance(0.5)
+            ? ['lightMid', 'mid', 'veryLight']
+            : ['veryLight', 'lightMid', 'mid'];
+      const nonPartnerOrder: readonly LightnessBand[] = hubIsLight
+        ? rng.chance(0.5)
+          ? ['lightMid', 'mid', 'veryDark', 'darkMid', 'deep']
+          : ['mid', 'lightMid', 'veryDark', 'darkMid', 'deep']
+        : rng.chance(0.5)
+          ? ['darkMid', 'deep', 'veryLight', 'mid', 'lightMid']
+          : ['mid', 'darkMid', 'deep', 'veryLight', 'lightMid'];
+
+      for (const role of roles) {
+        if (role === focalHub || role === 'field') continue;
+        if (hubPartners.has(role)) {
+          const nextBand =
+            partnerOrder.find((band) => !usedPartnerBands.has(band)) ?? partnerOrder[0];
+          bands.set(role, nextBand);
+          usedPartnerBands.add(nextBand);
+        } else {
+          const usedAll = new Set(bands.values());
+          const nextBand =
+            nonPartnerOrder.find((band) => !usedAll.has(band)) ?? nonPartnerOrder[0];
+          bands.set(role, nextBand);
+        }
       }
     }
-    return bands;
-  }
+  } else {
+    if (roleSet.has('field')) {
+      bands.set('field', pickFieldBand(fieldIsDark, rng));
+    }
+    const fieldBand = bands.get('field') ?? (fieldIsDark ? 'darkMid' : 'lightMid');
+    const fieldReadsDark =
+      fieldBand === 'veryDark' ||
+      fieldBand === 'deep' ||
+      fieldBand === 'darkMid' ||
+      (fieldBand === 'mid' && fieldIsDark);
 
-  for (const role of roles) {
-    if (role === 'field') {
-      bands.set(
-        role,
-        fieldIsDark
-          ? rng.chance(0.5)
-            ? 'veryDark'
-            : 'darkMid'
-          : rng.chance(0.65)
-            ? 'veryLight'
-            : 'lightMid',
-      );
-    } else if (role === 'secondary') {
-      bands.set(
-        role,
-        fieldIsDark
-          ? rng.chance(0.6)
-            ? 'veryLight'
-            : 'lightMid'
-          : rng.chance(0.55)
-            ? 'veryDark'
-            : 'darkMid',
-      );
-    } else if (role === 'motif') {
-      bands.set(
-        role,
-        fieldIsDark
-          ? rng.chance(0.7)
-            ? 'veryLight'
-            : 'lightMid'
-          : rng.chance(0.7)
-            ? 'veryDark'
-            : 'darkMid',
-      );
-    } else if (role === 'accent') {
-      bands.set(
-        role,
-        roleCount >= 4
-          ? rng.pick(fieldIsDark ? ['lightMid', 'mid', 'veryLight'] : ['darkMid', 'mid', 'veryDark'])
-          : fieldIsDark
-            ? 'lightMid'
-            : 'darkMid',
-      );
-    } else {
-      // 'trim': crisp thin fimbriation or small border role.
-      bands.set(
-        role,
-        rng.pick(fieldIsDark ? ['veryLight', 'lightMid', 'veryDark'] : ['veryDark', 'veryLight', 'lightMid']),
-      );
+    for (const role of roles) {
+      if (role === 'field') continue;
+      if (role === 'secondary') {
+        if (fieldBand === 'veryDark' || fieldBand === 'deep' || fieldBand === 'darkMid') {
+          bands.set(role, rng.chance(0.45) ? 'veryLight' : rng.chance(0.75) ? 'lightMid' : 'mid');
+        } else if (fieldBand === 'mid') {
+          bands.set(
+            role,
+            rng.chance(0.45)
+              ? 'veryLight'
+              : rng.chance(0.55)
+                ? 'veryDark'
+                : rng.chance(0.5)
+                  ? 'lightMid'
+                  : 'deep',
+          );
+        } else {
+          bands.set(role, rng.chance(0.45) ? 'deep' : rng.chance(0.6) ? 'darkMid' : 'veryDark');
+        }
+      } else if (role === 'motif') {
+        bands.set(
+          role,
+          fieldReadsDark
+            ? rng.chance(0.7)
+              ? 'veryLight'
+              : 'lightMid'
+            : rng.chance(0.7)
+              ? 'veryDark'
+              : 'deep',
+        );
+      } else if (role === 'accent') {
+        bands.set(
+          role,
+          roleCount >= 4
+            ? rng.pick(
+                fieldReadsDark
+                  ? ['lightMid', 'mid', 'veryLight']
+                  : ['darkMid', 'mid', 'deep', 'veryDark'],
+              )
+            : fieldReadsDark
+              ? 'lightMid'
+              : 'darkMid',
+        );
+      } else {
+        // 'trim': crisp thin fimbriation or small border role.
+        bands.set(
+          role,
+          rng.pick(
+            fieldReadsDark
+              ? ['veryLight', 'lightMid', 'veryDark']
+              : ['veryDark', 'veryLight', 'deep'],
+          ),
+        );
+      }
     }
   }
 
@@ -539,26 +674,29 @@ function pickInitialBands(
       const bandA = bands.get(a)!;
       const bandB = bands.get(b)!;
       if (!hasStrongBandSeparation(bandA, bandB)) {
-        const adjust = a === 'field' ? b : a;
+        const adjust = a === 'field' || a === focalHub ? b : a;
         const anchor = adjust === a ? b : a;
         const otherUsed = new Set<LightnessBand>();
         for (const [r, band] of bands) {
           if (r !== adjust) otherUsed.add(band);
         }
-        bands.set(adjust, chooseContrastingBand(bands.get(anchor)!, otherUsed));
+        bands.set(adjust, chooseContrastingBand(bands.get(anchor)!, otherUsed, adjust === 'field'));
         changed = true;
       }
     }
     if (!changed) break;
   }
 
-  // Separate neighbors that landed in the exact same band without breaking focal pairs.
+  // Separate neighbors that landed in the exact same band without breaking focal pairs
+  // or pushing 'field' into neutral endpoints when a chromatic band is available.
   for (const [a, b] of request.neighbors) {
     if (a === b || !roleSet.has(a) || !roleSet.has(b)) continue;
     if (bands.get(a) === bands.get(b)) {
-      const adjust = b === 'field' ? a : b;
+      const adjust = b === 'field' || b === focalHub ? a : b;
       const usedBands = new Set(bands.values());
-      const freeBand = ALL_BANDS.find((band) => !usedBands.has(band));
+      const freeBand = ALL_BANDS.find(
+        (band) => !usedBands.has(band) && (adjust !== 'field' || CHROMATIC_BANDS.has(band)),
+      );
       if (freeBand) {
         const current = bands.get(adjust)!;
         bands.set(adjust, freeBand);
@@ -629,29 +767,32 @@ function sampleRoleColorInOklch(
   }
 
   if (band === 'veryDark') {
-    // Deep ink, obsidian, navy, or forest black.
-    const c = rng.chance(0.4) ? lerpRange(rng, 0.008, 0.03) : lerpRange(rng, 0.04, 0.09);
+    // Give dark field/secondary roles stronger chroma (deep indigo, pine, burgundy) so hues
+    // remain distinct in OKLab, reserving near-neutral obsidian/ink for motif/accent/trim.
+    if (role === 'field' || role === 'secondary') {
+      return {
+        l: lerpRange(rng, 0.17, 0.21),
+        c: lerpRange(rng, 0.06, 0.13),
+        h: hue,
+      };
+    }
+    const c = rng.chance(0.4) ? lerpRange(rng, 0.008, 0.03) : lerpRange(rng, 0.04, 0.10);
     return { l, c, h: hue };
   }
 
   if (band === 'lightMid') {
-    // Golds/ambers reach high saturation cleanly around H ~ 78..102; other hues stay vivid yet controlled.
-    const isGoldHue = rng.chance(0.45);
+    // Golds/ambers reach high saturation around H ~ 78..102; keep field across the full hue wheel
+    // while allowing metals/accents to favor heraldic gold more often.
+    const isGoldHue = rng.chance(role === 'field' ? 0.18 : 0.38);
     const selectedHue = isGoldHue ? lerpRange(rng, 78, 102) : hue;
-    const minC = isSmallArea ? 0.12 : 0.09;
-    const maxC = harmony === 'analogous' && !isSmallArea ? 0.15 : isSmallArea ? 0.22 : 0.18;
+    const minC = isSmallArea ? 0.12 : 0.10;
+    const maxC = harmony === 'analogous' && !isSmallArea ? 0.16 : isSmallArea ? 0.22 : 0.20;
     return { l, c: lerpRange(rng, minC, maxC), h: selectedHue };
   }
 
-  if (band === 'mid') {
-    const minC = harmony === 'analogous' && !isSmallArea ? 0.08 : 0.11;
-    const maxC = isSmallArea ? 0.22 : harmony === 'analogous' ? 0.15 : 0.19;
-    return { l, c: lerpRange(rng, minC, maxC), h: hue };
-  }
-
-  // darkMid tinctures.
-  const minC = harmony === 'analogous' && !isSmallArea ? 0.08 : 0.11;
-  const maxC = isSmallArea ? 0.23 : harmony === 'analogous' ? 0.16 : 0.21;
+  // deep, darkMid, and mid chromatic tinctures.
+  const minC = harmony === 'analogous' && !isSmallArea ? 0.10 : 0.12;
+  const maxC = isSmallArea ? 0.23 : harmony === 'analogous' ? 0.17 : 0.21;
   return { l, c: lerpRange(rng, minC, maxC), h: hue };
 }
 
@@ -792,8 +933,8 @@ export function createV4Palette(
   if (roles.length === 1) {
     const h = rng.nextFloat() * 360;
     const isDark = rng.chance(0.55);
-    const l = isDark ? lerpRange(rng, 0.2, 0.42) : lerpRange(rng, 0.86, 0.98);
-    const c = isDark ? lerpRange(rng, 0.08, 0.18) : lerpRange(rng, 0.01, 0.08);
+    const l = isDark ? lerpRange(rng, 0.24, 0.44) : lerpRange(rng, 0.52, 0.84);
+    const c = lerpRange(rng, 0.11, 0.20);
     return { [roles[0]]: oklchToHex({ l, c, h }) };
   }
 

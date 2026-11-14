@@ -259,10 +259,12 @@ test('generateFlagV4 preserves compositionId, motifIds, palette colors, and visu
   assert.ok(sawNoMotif && sawWithMotif, 'Expected both motif-free and motif designs');
 });
 
-test('generateFlagV4 approximates 42/45/11/2% visible color distribution and balances families', async () => {
+test('generateFlagV4 approximates 42/45/11/2% visible color distribution, balances families, and limits plain rate', async () => {
   const sampleCount = 2000;
   const colorCounts: Record<number, number> = { 2: 0, 3: 0, 4: 0, 5: 0 };
   const familyCounts = new Map<string, number>();
+  let plainCount = 0;
+  let color2MotifCount = 0;
 
   for (let i = 1; i <= sampleCount; i++) {
     const seed = makeV4Seed(`v4:dist-${i}`);
@@ -275,6 +277,11 @@ test('generateFlagV4 approximates 42/45/11/2% visible color distribution and bal
       `${seed.value}: expected 2..5 visible colors, got ${visibleCount}`,
     );
     colorCounts[visibleCount] = (colorCounts[visibleCount] ?? 0) + 1;
+    if (design.motifIds.length === 0) {
+      plainCount++;
+    } else if (visibleCount === 2) {
+      color2MotifCount++;
+    }
     familyCounts.set(
       design.compositionFamily,
       (familyCounts.get(design.compositionFamily) ?? 0) + 1,
@@ -291,6 +298,17 @@ test('generateFlagV4 approximates 42/45/11/2% visible color distribution and bal
   assert.ok(ratio4 >= 0.08 && ratio4 <= 0.14, `4-color ratio ${ratio4.toFixed(3)} out of [0.08, 0.14]`);
   assert.ok(ratio5 >= 0.008 && ratio5 <= 0.035, `5-color ratio ${ratio5.toFixed(3)} out of [0.008, 0.035]`);
 
+  const plainRate = plainCount / sampleCount;
+  assert.ok(
+    plainRate >= 0.10 && plainRate <= 0.24,
+    `Motif-less plain rate ${plainRate.toFixed(3)} out of [0.10, 0.24]`,
+  );
+  const color2MotifRate = color2MotifCount / colorCounts[2];
+  assert.ok(
+    color2MotifRate >= 0.75,
+    `2-color motif rate ${color2MotifRate.toFixed(3)} should be >= 0.75`,
+  );
+
   assert.equal(familyCounts.size, 9, `Expected all 9 families, got ${familyCounts.size}`);
   for (const [family, count] of familyCounts) {
     const share = count / sampleCount;
@@ -303,7 +321,7 @@ test('generateFlagV4 approximates 42/45/11/2% visible color distribution and bal
 
 test('generateFlagV4 advances after candidate rejection and enforces all checks on reserve fallback', async () => {
   // 1. Natural national-pattern rejection seed advances past attempt 0 to a compliant candidate.
-  const naturalRejectedSeed = makeV4Seed('v4:nat-1965');
+  const naturalRejectedSeed = makeV4Seed('v4:nat-7600');
   const observedAttempts: number[] = [];
   const naturalDesign = await generateFlagV4(naturalRejectedSeed, SIZE_3_2, {
     isCandidateRejected: (ctx) => {
