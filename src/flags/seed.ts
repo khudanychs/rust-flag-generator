@@ -1,9 +1,11 @@
 export type V3Seed = Readonly<{ version: 'v3'; value: string }>;
+export type V4Seed = Readonly<{ version: 'v4'; value: string }>;
 
 export type Seed =
   | { version: 'v1'; value: number }
   | { version: 'v2'; value: string }
-  | V3Seed;
+  | V3Seed
+  | V4Seed;
 
 export type SeedResult =
   | { ok: true; seed: Seed }
@@ -103,8 +105,30 @@ export function createRng(
   return new Xoshiro128StarStar(state);
 }
 
+function parsePrefixedSeed(
+  normalized: string,
+  version: 'v3' | 'v4',
+): SeedResult {
+  const content = normalized.slice(version.length + 1);
+  const contentBytes = textEncoder.encode(content);
+  if (contentBytes.length === 0) {
+    return {
+      ok: false,
+      error: `${version} seed content must not be empty: ${normalized}`,
+    };
+  }
+  if (contentBytes.length > MAX_SEED_UTF8_BYTES) {
+    return {
+      ok: false,
+      error: `Seed exceeds ${MAX_SEED_UTF8_BYTES} UTF-8 bytes (${contentBytes.length} bytes): ${normalized}`,
+    };
+  }
+  return { ok: true, seed: { version, value: normalized } };
+}
+
 /**
  * Parses a user seed string into a versioned Seed.
+ * - Explicit `v4:` prefix maps to v4 (1..256 UTF-8 bytes of content after trim + NFC).
  * - Explicit `v3:` prefix maps to v3 (1..256 UTF-8 bytes of content after trim + NFC).
  * - Bare decimal integers in 0..1000000 map to v1.
  * - `v2:` prefix and all other non-empty inputs (1..256 UTF-8 bytes after trim + NFC) map to v2.
@@ -121,22 +145,12 @@ export function parseSeed(input: string): SeedResult {
     return { ok: false, error: 'Seed must not be empty.' };
   }
 
+  if (normalized.startsWith('v4:')) {
+    return parsePrefixedSeed(normalized, 'v4');
+  }
+
   if (normalized.startsWith('v3:')) {
-    const content = normalized.slice(3);
-    const contentBytes = textEncoder.encode(content);
-    if (contentBytes.length === 0) {
-      return {
-        ok: false,
-        error: `v3 seed content must not be empty: ${normalized}`,
-      };
-    }
-    if (contentBytes.length > MAX_SEED_UTF8_BYTES) {
-      return {
-        ok: false,
-        error: `Seed exceeds ${MAX_SEED_UTF8_BYTES} UTF-8 bytes (${contentBytes.length} bytes): ${normalized}`,
-      };
-    }
-    return { ok: true, seed: { version: 'v3', value: normalized } };
+    return parsePrefixedSeed(normalized, 'v3');
   }
 
   if (utf8Bytes.length > MAX_SEED_UTF8_BYTES) {
@@ -157,10 +171,11 @@ export function parseSeed(input: string): SeedResult {
 }
 
 /**
- * Generates a random v2 or v3 seed string prefixed with `v2:` or `v3:` and 32 hex chars (16 random bytes).
+ * Generates a random v2, v3, or v4 seed string prefixed with `v2:`, `v3:`, or `v4:`
+ * and 32 hex chars (16 random bytes).
  */
-export function createRandomSeed(version: 'v2' | 'v3' = 'v2'): string {
-  if (version !== 'v2' && version !== 'v3') {
+export function createRandomSeed(version: 'v2' | 'v3' | 'v4' = 'v2'): string {
+  if (version !== 'v2' && version !== 'v3' && version !== 'v4') {
     throw new RangeError(`Unsupported seed version: ${String(version)}`);
   }
   const bytes = new Uint8Array(16);
@@ -173,21 +188,25 @@ export function createRandomSeed(version: 'v2' | 'v3' = 'v2'): string {
 }
 
 /**
- * Hashes a v2 or v3 seed string with SHA-256 and extracts the first 16 bytes
+ * Hashes a v2, v3, or v4 seed string with SHA-256 and extracts the first 16 bytes
  * as four little-endian unsigned 32-bit integers.
- * Historical v2 seeds hash `seed.value` unchanged; v3 seeds normalize with the `v3:` namespace.
+ * Historical v2 seeds hash `seed.value` unchanged; v3 and v4 seeds normalize with their `<version>:` namespace.
  */
 export async function seedState(
-  seed: Extract<Seed, { version: 'v2' | 'v3' }>,
+  seed: Extract<Seed, { version: 'v2' | 'v3' | 'v4' }>,
 ): Promise<readonly [number, number, number, number]> {
-  if ((seed.version !== 'v2' && seed.version !== 'v3') || typeof seed.value !== 'string') {
-    throw new TypeError('seedState requires a v2 or v3 seed.');
+  if (
+    (seed.version !== 'v2' && seed.version !== 'v3' && seed.version !== 'v4') ||
+    typeof seed.value !== 'string'
+  ) {
+    throw new TypeError('seedState requires a v2, v3, or v4 seed.');
   }
 
+  const prefix = `${seed.version}:`;
   const payload =
-    seed.version === 'v3' && !seed.value.startsWith('v3:')
-      ? `v3:${seed.value}`
-      : seed.value;
+    seed.version === 'v2' || seed.value.startsWith(prefix)
+      ? seed.value
+      : `${prefix}${seed.value}`;
 
   const digest = await globalThis.crypto.subtle.digest(
     'SHA-256',

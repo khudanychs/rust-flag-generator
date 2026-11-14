@@ -16,13 +16,16 @@ function canonicalSeedKey(seed: Seed): string {
     case "v2":
       return `v2:${seed.value}`;
     case "v3":
-      return seed.value.startsWith("v3:") ? seed.value : `v3:${seed.value}`;
+    case "v4": {
+      const prefix = `${seed.version}:`;
+      return seed.value.startsWith(prefix) ? seed.value : `${prefix}${seed.value}`;
+    }
   }
 }
 
 /**
  * Deterministically derives an unsigned 32-bit integer for procedural fabric
- * shading from a seed's version (`v1` | `v2` | `v3`) and canonical seed value.
+ * shading from a seed's version (`v1` | `v2` | `v3` | `v4`) and canonical seed value.
  */
 export function deriveFabricSeed(seed: Seed): number {
   const bytes = textEncoder.encode(canonicalSeedKey(seed));
