@@ -13,6 +13,50 @@
   text-align: center;
 }
 
+/* On desktop single-flag mode, size .app to 100dvh so .gallery receives exact
+   remaining vertical space regardless of control wrapping; min-height: min-content
+   allows natural document scrolling when errors or short windows need more room. */
+@media (min-width: 640px) {
+  .app:has(.gallery-grid--single) {
+    display: flex;
+    flex-direction: column;
+    flex: 0 0 auto;
+    height: 100dvh;
+    min-height: min-content;
+  }
+
+  .app:has(.gallery-grid--single) > h1,
+  .app:has(.gallery-grid--single) > .controls,
+  .app:has(.gallery-grid--single) > .batch-status,
+  .app:has(.gallery-grid--single) > .error-banner {
+    flex: 0 0 auto;
+  }
+
+  .app:has(.gallery-grid--single) > .gallery {
+    flex: 1 1 0%;
+    min-height: calc(64px + 2.15rem + 48px);
+    margin-top: 0;
+  }
+}
+
+@media (min-width: 640px) and (max-height: 620px) {
+  .app:has(.gallery-grid--single) {
+    padding: 0.5rem 1rem 0.65rem;
+  }
+
+  .app:has(.gallery-grid--single) h1 {
+    margin-bottom: 0.35rem;
+  }
+
+  .app:has(.gallery-grid--single) .controls {
+    margin-bottom: 0.35rem;
+  }
+
+  .app:has(.gallery-grid--single) .batch-status {
+    margin-bottom: 0.35rem;
+  }
+}
+
 .app h1 {
   margin: 0 0 0.6rem;
   font-size: clamp(1.35rem, 2.8vw, 1.85rem);

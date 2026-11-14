@@ -299,12 +299,20 @@ interface FrameLayoutSample {
   pngDisabled: boolean;
   svgDisabled: boolean;
   hasImg: boolean;
+  viewportWidth: number;
+  viewportHeight: number;
+  scrollHeight: number;
+  clientHeight: number;
   metaTop: number;
   metaBottom: number;
   pngTop: number;
   pngBottom: number;
+  pngLeft: number;
+  pngRight: number;
   svgTop: number;
   svgBottom: number;
+  svgLeft: number;
+  svgRight: number;
   mediaWidth: number;
   mediaHeight: number;
 }
@@ -312,6 +320,7 @@ interface FrameLayoutSample {
 async function measureGenerateStability(
   page: Page,
   requirePendingSample: boolean,
+  assertInViewport = false,
 ): Promise<void> {
   const previousSeed = await galleryCards(page).first().getAttribute("data-seed");
   expect(previousSeed).toBeTruthy();
@@ -325,6 +334,7 @@ async function measureGenerateStability(
     win.__layoutSamples = samples;
 
     const capture = (phase: string): FrameLayoutSample | null => {
+      const se = document.scrollingElement;
       const cards = Array.from(document.querySelectorAll(".gallery-card"));
       const card = cards[0];
       if (!card) {
@@ -336,12 +346,20 @@ async function measureGenerateStability(
           pngDisabled: true,
           svgDisabled: true,
           hasImg: false,
+          viewportWidth: window.innerWidth,
+          viewportHeight: window.innerHeight,
+          scrollHeight: se?.scrollHeight ?? 0,
+          clientHeight: se?.clientHeight ?? 0,
           metaTop: -1,
           metaBottom: -1,
           pngTop: -1,
           pngBottom: -1,
+          pngLeft: -1,
+          pngRight: -1,
           svgTop: -1,
           svgBottom: -1,
+          svgLeft: -1,
+          svgRight: -1,
           mediaWidth: 0,
           mediaHeight: 0,
         });
@@ -366,12 +384,20 @@ async function measureGenerateStability(
         pngDisabled: pngBtn.disabled,
         svgDisabled: svgBtn.disabled,
         hasImg: Boolean(card.querySelector("img.gallery-card-image")),
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        scrollHeight: se?.scrollHeight ?? 0,
+        clientHeight: se?.clientHeight ?? 0,
         metaTop: metaRect.top,
         metaBottom: metaRect.bottom,
         pngTop: pngRect.top,
         pngBottom: pngRect.bottom,
+        pngLeft: pngRect.left,
+        pngRight: pngRect.right,
         svgTop: svgRect.top,
         svgBottom: svgRect.bottom,
+        svgLeft: svgRect.left,
+        svgRight: svgRect.right,
         mediaWidth: mediaRect.width,
         mediaHeight: mediaRect.height,
       };
@@ -478,90 +504,167 @@ async function measureGenerateStability(
       Math.abs(sample.mediaHeight - baseline.mediaHeight),
       `mediaHeight shifted during ${sample.phase} (${sample.status})`,
     ).toBeLessThanOrEqual(1);
+    if (assertInViewport) {
+      expect(
+        sample.scrollHeight,
+        `scrollHeight === clientHeight during ${sample.phase} (${sample.status})`,
+      ).toBe(sample.clientHeight);
+      expect(sample.pngTop, `pngTop >= 0 during ${sample.phase}`).toBeGreaterThanOrEqual(0);
+      expect(
+        sample.pngBottom,
+        `pngBottom <= viewportHeight during ${sample.phase}`,
+      ).toBeLessThanOrEqual(sample.viewportHeight);
+      expect(sample.pngLeft, `pngLeft >= 0 during ${sample.phase}`).toBeGreaterThanOrEqual(0);
+      expect(
+        sample.pngRight,
+        `pngRight <= viewportWidth during ${sample.phase}`,
+      ).toBeLessThanOrEqual(sample.viewportWidth);
+      expect(sample.svgTop, `svgTop >= 0 during ${sample.phase}`).toBeGreaterThanOrEqual(0);
+      expect(
+        sample.svgBottom,
+        `svgBottom <= viewportHeight during ${sample.phase}`,
+      ).toBeLessThanOrEqual(sample.viewportHeight);
+      expect(sample.svgLeft, `svgLeft >= 0 during ${sample.phase}`).toBeGreaterThanOrEqual(0);
+      expect(
+        sample.svgRight,
+        `svgRight <= viewportWidth during ${sample.phase}`,
+      ).toBeLessThanOrEqual(sample.viewportWidth);
+    }
+  }
+}
+
+async function assertSingleFlagViewportFit(page: Page, label: string): Promise<void> {
+  const viewport = page.viewportSize();
+  if (viewport) {
+    await page.mouse.move(viewport.width / 2, viewport.height / 2);
+    await page.mouse.wheel(0, 200);
+  }
+  await page.evaluate(() => {
+    window.scrollTo(0, 200);
+  });
+
+  const metrics = await page.evaluate(() => {
+    const se = document.scrollingElement;
+    const card = document.querySelector(".gallery-card");
+    const media = card?.querySelector(".gallery-card-media");
+    const meta = card?.querySelector(".gallery-card-meta");
+    const buttons = Array.from(
+      card?.querySelectorAll(".gallery-card-actions button") ?? [],
+    );
+    if (!se || !card || !media || !meta || buttons.length !== 2) return null;
+
+    const mediaRect = media.getBoundingClientRect();
+    const metaRect = meta.getBoundingClientRect();
+    const buttonRects = buttons.map((b) => b.getBoundingClientRect());
+    return {
+      scrollHeight: se.scrollHeight,
+      clientHeight: se.clientHeight,
+      scrollTop: se.scrollTop,
+      innerHeight: window.innerHeight,
+      scrollWidth: se.scrollWidth,
+      clientWidth: se.clientWidth,
+      innerWidth: window.innerWidth,
+      mediaWidth: mediaRect.width,
+      mediaHeight: mediaRect.height,
+      metaTop: metaRect.top,
+      metaBottom: metaRect.bottom,
+      buttons: buttonRects.map((r) => ({
+        top: r.top,
+        bottom: r.bottom,
+        left: r.left,
+        right: r.right,
+        width: r.width,
+        height: r.height,
+      })),
+    };
+  });
+
+  expect(metrics, `Layout metrics missing at ${label}`).not.toBeNull();
+  expect(
+    metrics!.scrollHeight,
+    `Expected scrollHeight === clientHeight at ${label}`,
+  ).toBe(metrics!.clientHeight);
+  expect(
+    metrics!.scrollTop,
+    `Expected scrollTop === 0 after vertical scroll attempt at ${label}`,
+  ).toBe(0);
+  expect(
+    metrics!.scrollWidth,
+    `Horizontal overflow at ${label}`,
+  ).toBeLessThanOrEqual(metrics!.clientWidth);
+  expect(
+    Math.abs(metrics!.mediaWidth / metrics!.mediaHeight - 1.5),
+    `Aspect ratio preserved at ${label}`,
+  ).toBeLessThan(0.05);
+  expect(metrics!.metaTop).toBeGreaterThanOrEqual(0);
+  expect(metrics!.metaBottom).toBeLessThanOrEqual(metrics!.innerHeight);
+  for (const btn of metrics!.buttons) {
+    expect(btn.top).toBeGreaterThanOrEqual(0);
+    expect(btn.bottom).toBeLessThanOrEqual(metrics!.innerHeight);
+    expect(btn.left).toBeGreaterThanOrEqual(0);
+    expect(btn.right).toBeLessThanOrEqual(metrics!.innerWidth);
+    expect(btn.width).toBeGreaterThanOrEqual(44);
+    expect(btn.height).toBeGreaterThanOrEqual(44);
   }
 }
 
 /**
  * Verifies single-flag desktop fit without vertical overflow across 1280x720,
- * 1366x768, and 1140x850 viewports, and ensures the seed/actions row stays
- * steady across intermediate frames from Generate through decoding.
+ * 1366x768, 1140x850, 1024x650, 1000x640, docked DevTools dimensions, and 125%
+ * zoom, and ensures export buttons and seed/actions row stay visible and steady
+ * across intermediate frames from Generate through decoding.
  */
 export async function verifySingleFlagLayout(page: Page): Promise<void> {
   const desktopViewports = [
-    { width: 1280, height: 720 },
-    { width: 1366, height: 768 },
-    { width: 1140, height: 850 },
+    { label: "1280x720", width: 1280, height: 720 },
+    { label: "1366x768", width: 1366, height: 768 },
+    { label: "1140x850", width: 1140, height: 850 },
+    { label: "1024x650", width: 1024, height: 650 },
+    { label: "1000x640", width: 1000, height: 640 },
+    { label: "devtools-right-900x720", width: 900, height: 720 },
+    { label: "devtools-bottom-1280x500", width: 1280, height: 500 },
   ];
 
   await page.goto("/");
   await waitForGalleryReady(page, 1);
 
   for (const vp of desktopViewports) {
-    await page.setViewportSize(vp);
-    const metrics = await page.evaluate(() => {
-      const card = document.querySelector(".gallery-card");
-      const media = card?.querySelector(".gallery-card-media");
-      const meta = card?.querySelector(".gallery-card-meta");
-      const buttons = Array.from(
-        card?.querySelectorAll(".gallery-card-actions button") ?? [],
-      );
-      if (!card || !media || !meta || buttons.length !== 2) return null;
+    await page.setViewportSize({ width: vp.width, height: vp.height });
+    await assertSingleFlagViewportFit(page, vp.label);
+  }
 
-      const mediaRect = media.getBoundingClientRect();
-      const metaRect = meta.getBoundingClientRect();
-      const buttonRects = buttons.map((b) => b.getBoundingClientRect());
-      return {
-        scrollHeight: document.documentElement.scrollHeight,
-        innerHeight: window.innerHeight,
-        scrollWidth: document.documentElement.scrollWidth,
-        innerWidth: window.innerWidth,
-        mediaWidth: mediaRect.width,
-        mediaHeight: mediaRect.height,
-        metaTop: metaRect.top,
-        metaBottom: metaRect.bottom,
-        buttons: buttonRects.map((r) => ({
-          top: r.top,
-          bottom: r.bottom,
-          left: r.left,
-          right: r.right,
-          width: r.width,
-          height: r.height,
-        })),
-      };
-    });
-
-    expect(metrics).not.toBeNull();
-    expect(
-      metrics!.scrollHeight,
-      `Vertical overflow at ${vp.width}x${vp.height}`,
-    ).toBeLessThanOrEqual(metrics!.innerHeight + 1);
-    expect(
-      metrics!.scrollWidth,
-      `Horizontal overflow at ${vp.width}x${vp.height}`,
-    ).toBeLessThanOrEqual(metrics!.innerWidth + 1);
-    expect(
-      Math.abs(metrics!.mediaWidth / metrics!.mediaHeight - 1.5),
-      `Aspect ratio preserved at ${vp.width}x${vp.height}`,
-    ).toBeLessThan(0.05);
-    expect(metrics!.metaTop).toBeGreaterThanOrEqual(0);
-    expect(metrics!.metaBottom).toBeLessThanOrEqual(metrics!.innerHeight + 1);
-    for (const btn of metrics!.buttons) {
-      expect(btn.top).toBeGreaterThanOrEqual(0);
-      expect(btn.bottom).toBeLessThanOrEqual(metrics!.innerHeight + 1);
-      expect(btn.left).toBeGreaterThanOrEqual(0);
-      expect(btn.right).toBeLessThanOrEqual(metrics!.innerWidth + 1);
-      expect(btn.width).toBeGreaterThanOrEqual(44);
-      expect(btn.height).toBeGreaterThanOrEqual(44);
+  // Verify 125% Chrome zoom equivalents (deviceScaleFactor: 1.25 on scaled CSS viewports).
+  const browser = page.context().browser();
+  if (browser) {
+    for (const zoomVp of [
+      { label: "zoom-125%-1280x720 (1024x576)", width: 1024, height: 576 },
+      { label: "zoom-125%-1366x768 (1093x614)", width: 1093, height: 614 },
+    ]) {
+      const zoomContext = await browser.newContext({
+        viewport: { width: zoomVp.width, height: zoomVp.height },
+        deviceScaleFactor: 1.25,
+      });
+      try {
+        const zoomPage = await zoomContext.newPage();
+        await zoomPage.goto("/");
+        await waitForGalleryReady(zoomPage, 1);
+        await assertSingleFlagViewportFit(zoomPage, zoomVp.label);
+      } finally {
+        await zoomContext.close();
+      }
     }
   }
 
-  // Measure intermediate frames during repeated Generate at 1280x720 with fabric OFF and ON.
+  // Measure intermediate frames during repeated Generate at 1280x720 and 1024x650.
   await page.setViewportSize({ width: 1280, height: 720 });
-  await measureGenerateStability(page, false);
+  await measureGenerateStability(page, false, true);
 
   await page.getByLabel(/fabric/i).check();
   await waitForGalleryReady(page, 1);
-  await measureGenerateStability(page, true);
+  await measureGenerateStability(page, true, true);
+
+  await page.setViewportSize({ width: 1024, height: 650 });
+  await measureGenerateStability(page, true, true);
 
   await page.getByLabel(/fabric/i).uncheck();
   await waitForGalleryReady(page, 1);
@@ -1140,7 +1243,7 @@ test.describe("Phase B v2 & v3 seed parsing, gallery batching, and responsive UX
     if (testInfo.project.name === "chromium") {
       await verifySingleFlagLayout(page);
 
-      // Verify extreme aspect ratios (1:4 and 4:1) preserve ratio and keep controls accessible.
+      // Verify extreme aspect ratios (1:4 and 4:1) preserve ratio, fit without overflow, and keep controls accessible.
       await page.setViewportSize({ width: 1280, height: 720 });
       for (const [w, h, ratio] of [
         ["256", "1024", 0.25],
@@ -1149,10 +1252,69 @@ test.describe("Phase B v2 & v3 seed parsing, gallery batching, and responsive UX
         await page.getByLabel(/width/i).fill(w);
         await page.getByLabel(/height/i).fill(h);
         await waitForGalleryReady(page, 1);
-        const box = await page.locator(".gallery-card-media").boundingBox();
-        expect(box).not.toBeNull();
-        expect(Math.abs(box!.width / box!.height - ratio)).toBeLessThan(0.05);
+        const aspectMetrics = await page.evaluate(() => {
+          const se = document.scrollingElement;
+          const box = document.querySelector(".gallery-card-media")?.getBoundingClientRect();
+          if (!se || !box) return null;
+          return {
+            scrollHeight: se.scrollHeight,
+            clientHeight: se.clientHeight,
+            width: box.width,
+            height: box.height,
+          };
+        });
+        expect(aspectMetrics).not.toBeNull();
+        expect(aspectMetrics!.scrollHeight).toBe(aspectMetrics!.clientHeight);
+        expect(Math.abs(aspectMetrics!.width / aspectMetrics!.height - ratio)).toBeLessThan(0.05);
       }
+
+      // Restore 3:2 and verify short windows, long error messages, and batches still scroll naturally without clipping.
+      await page.getByLabel(/width/i).fill("768");
+      await page.getByLabel(/height/i).fill("512");
+      await waitForGalleryReady(page, 1);
+
+      await page.setViewportSize({ width: 1280, height: 360 });
+      await page.evaluate(() => window.scrollTo(0, 200));
+      const shortWindowScroll = await page.evaluate(() => {
+        const se = document.scrollingElement!;
+        return {
+          scrollHeight: se.scrollHeight,
+          clientHeight: se.clientHeight,
+          scrollTop: se.scrollTop,
+        };
+      });
+      expect(shortWindowScroll.scrollHeight).toBeGreaterThan(shortWindowScroll.clientHeight);
+      expect(shortWindowScroll.scrollTop).toBeGreaterThan(0);
+
+      await page.setViewportSize({ width: 1024, height: 650 });
+      await setSeed(page.getByLabel(/seed/i), `PREFIX_${"x".repeat(250)}_SUFFIX`);
+      await expect(page.getByRole("alert")).toBeVisible();
+      await page.evaluate(() => window.scrollTo(0, 200));
+      const errorScroll = await page.evaluate(() => {
+        const se = document.scrollingElement!;
+        return {
+          scrollHeight: se.scrollHeight,
+          clientHeight: se.clientHeight,
+          scrollTop: se.scrollTop,
+        };
+      });
+      expect(errorScroll.scrollHeight).toBeGreaterThan(errorScroll.clientHeight);
+      expect(errorScroll.scrollTop).toBeGreaterThan(0);
+
+      await setBatchCount(page, 10);
+      await setSeed(page.getByLabel(/seed/i), "v3:42");
+      await waitForGalleryReady(page, 10);
+      await page.evaluate(() => window.scrollTo(0, 200));
+      const batchScroll = await page.evaluate(() => {
+        const se = document.scrollingElement!;
+        return {
+          scrollHeight: se.scrollHeight,
+          clientHeight: se.clientHeight,
+          scrollTop: se.scrollTop,
+        };
+      });
+      expect(batchScroll.scrollHeight).toBeGreaterThan(batchScroll.clientHeight);
+      expect(batchScroll.scrollTop).toBeGreaterThan(0);
     }
 
     // Verify 320px mobile single-card mode preserves stability and zero horizontal overflow.
