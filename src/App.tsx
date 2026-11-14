@@ -254,6 +254,7 @@ export function App(): JSX.Element {
 
       <FlagGallery
         cards={cards}
+        appliedCount={appliedBatch.count}
         pending={isBatchPending}
         baseSize={baseSize}
         onPng={exportPng}

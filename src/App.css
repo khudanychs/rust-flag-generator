@@ -8,24 +8,24 @@
   width: 100%;
   max-width: 1080px;
   margin: 0 auto;
-  padding: 1.5rem 1rem 2.5rem;
+  padding: 0.75rem 1rem 1rem;
   font-family: var(--sans);
   text-align: center;
 }
 
 .app h1 {
-  margin: 0 0 1.25rem;
-  font-size: clamp(1.5rem, 4vw, 2.1rem);
+  margin: 0 0 0.6rem;
+  font-size: clamp(1.35rem, 2.8vw, 1.85rem);
   line-height: 1.15;
 }
 
 .controls {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.85rem 1rem;
+  gap: 0.55rem 0.85rem;
   justify-content: center;
   align-items: flex-end;
-  margin-bottom: 1rem;
+  margin-bottom: 0.5rem;
 }
 
 .controls label,
@@ -33,11 +33,12 @@
 .count-field {
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
+  gap: 0.3rem;
   font-size: 0.875rem;
   font-weight: 500;
   color: var(--text-h);
   text-align: left;
+  font-variant-numeric: tabular-nums;
   min-width: 0;
   max-width: 100%;
 }
@@ -149,6 +150,11 @@ button.generate {
   color: #fff;
 }
 
+button.generate {
+  min-width: 9.5em;
+  white-space: nowrap;
+}
+
 button.apply:hover:not(:disabled),
 button.generate:hover:not(:disabled) {
   background: #4338ca;
@@ -172,9 +178,11 @@ button:disabled {
 }
 
 .batch-status {
-  margin: 0.25rem auto 1rem;
-  padding: 0.4rem 0.75rem;
+  margin: 0 auto 0.55rem;
+  padding: 0.25rem 0.75rem;
   max-width: 100%;
+  min-height: calc(2.7em + 0.5rem);
+  line-height: 1.35;
   font-size: 0.85rem;
   color: var(--text);
   overflow-wrap: anywhere;
@@ -218,7 +226,12 @@ button:disabled {
 
 @media (max-width: 480px) {
   .app {
-    padding: 1rem 0.65rem 2rem;
+    padding: 0.85rem 0.65rem 1.75rem;
+  }
+
+  .batch-status {
+    font-size: 0.8rem;
+    min-height: calc(4.05em + 0.5rem);
   }
 
   .controls {

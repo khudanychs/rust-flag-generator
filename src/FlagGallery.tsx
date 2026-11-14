@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type JSX,
 } from "react";
 import type { BatchFlag } from "./flags/batch.ts";
@@ -19,6 +20,7 @@ export type GalleryCard = BatchFlag &
 
 export type FlagGalleryProps = Readonly<{
   cards: readonly GalleryCard[];
+  appliedCount: number;
   pending: boolean;
   baseSize?: FlagSize;
   onPng: (flag: BatchFlag, size?: FlagSize) => Promise<void>;
@@ -27,6 +29,22 @@ export type FlagGalleryProps = Readonly<{
 }>;
 
 const DEFAULT_BASE_SIZE: FlagSize = { width: 768, height: 512 };
+
+function resolveBaseSize(baseSize?: FlagSize): FlagSize {
+  if (
+    baseSize &&
+    Number.isFinite(baseSize.width) &&
+    Number.isFinite(baseSize.height) &&
+    baseSize.width > 0 &&
+    baseSize.height > 0
+  ) {
+    return {
+      width: Math.round(baseSize.width),
+      height: Math.round(baseSize.height),
+    };
+  }
+  return DEFAULT_BASE_SIZE;
+}
 
 const PNG_QUALITY_PRESETS: ReadonlyArray<{
   id: string;
@@ -77,7 +95,7 @@ function isPointOutsideElement(
  * PNG export resolution modal dialog, SVG downloads, and error retry controls.
  */
 export function FlagGallery(props: FlagGalleryProps): JSX.Element {
-  const { cards, pending, baseSize, onPng, onSvg, onRetry } = props;
+  const { cards, appliedCount, pending, baseSize, onPng, onSvg, onRetry } = props;
   const galleryId = useId();
   const dialogTitleId = `${galleryId}-png-export-title`;
   const [exportingKeys, setExportingKeys] = useState<ReadonlySet<string>>(
@@ -89,7 +107,24 @@ export function FlagGallery(props: FlagGalleryProps): JSX.Element {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const pointerDownOutsideRef = useRef<boolean>(false);
 
-  const resolvedBaseSize = baseSize ?? DEFAULT_BASE_SIZE;
+  const normalizedAppliedCount =
+    Number.isFinite(appliedCount) && appliedCount >= 1
+      ? Math.floor(appliedCount)
+      : 1;
+  const isSingleMode = normalizedAppliedCount === 1;
+  const resolvedBaseSize = resolveBaseSize(baseSize);
+  const mediaStyle = useMemo(
+    () =>
+      ({
+        "--flag-aspect-w": String(resolvedBaseSize.width),
+        "--flag-aspect-h": String(resolvedBaseSize.height),
+        aspectRatio: `${resolvedBaseSize.width} / ${resolvedBaseSize.height}`,
+      }) as CSSProperties,
+    [resolvedBaseSize.width, resolvedBaseSize.height],
+  );
+  const slotCount = pending
+    ? Math.max(cards.length, normalizedAppliedCount)
+    : cards.length;
   const qualityOptions = useMemo(
     () =>
       PNG_QUALITY_PRESETS.map((preset) => {
@@ -172,36 +207,46 @@ export function FlagGallery(props: FlagGalleryProps): JSX.Element {
     >
       <div
         className={
-          cards.length === 1 ? "gallery-grid gallery-grid--single" : "gallery-grid"
+          isSingleMode ? "gallery-grid gallery-grid--single" : "gallery-grid"
         }
       >
-        {cards.map((card, index) => {
-          const cardKey = `${index}:${card.seedLabel}`;
-          const isExportingPng = exportingKeys.has(cardKey);
-          const isReady = card.status === "ready";
+        {Array.from({ length: slotCount }, (_, index) => {
+          const card = index < cards.length ? cards[index] : undefined;
+          const status = card?.status ?? "pending";
+          const cardKey = card
+            ? `${index}:${card.seedLabel}`
+            : `placeholder:${index}`;
+          const isExportingPng = card ? exportingKeys.has(cardKey) : false;
+          const isReady = card?.status === "ready";
 
           return (
             <article
-              key={cardKey}
+              key={index}
               className="gallery-card"
               data-index={index}
-              data-seed={card.seedLabel}
-              data-status={card.status}
+              data-seed={card?.seedLabel}
+              data-status={status}
             >
-              <div className="gallery-card-media">
-                {card.status === "ready" && (
+              <div
+                className="gallery-card-media"
+                style={status === "error" ? undefined : mediaStyle}
+              >
+                {card?.status === "ready" && (
                   <img
                     className="gallery-card-image"
                     src={card.previewUrl}
+                    width={resolvedBaseSize.width}
+                    height={resolvedBaseSize.height}
+                    decoding="async"
                     alt={`Flag preview ${index + 1} for seed ${card.seedLabel}`}
                   />
                 )}
-                {card.status === "pending" && (
+                {status === "pending" && (
                   <div className="gallery-card-placeholder">
-                    <span>Rendering preview…</span>
+                    <span>{card ? "Rendering preview…" : "Generating flag…"}</span>
                   </div>
                 )}
-                {card.status === "error" && (
+                {card?.status === "error" && (
                   <div className="gallery-card-error">
                     <p className="error">{card.message}</p>
                     <button
@@ -215,31 +260,41 @@ export function FlagGallery(props: FlagGalleryProps): JSX.Element {
                 )}
               </div>
 
-              <div className="gallery-card-meta">
-                <span className="gallery-card-index">#{index + 1}</span>
-                <code className="gallery-card-seed">{card.seedLabel}</code>
-              </div>
+              <div className="gallery-card-footer">
+                <div className="gallery-card-meta">
+                  <span className="gallery-card-index">#{index + 1}</span>
+                  <code className="gallery-card-seed">
+                    {card ? card.seedLabel : "Generating…"}
+                  </code>
+                </div>
 
-              <div className="gallery-card-actions">
-                <button
-                  type="button"
-                  className="export"
-                  disabled={!isReady || isExportingPng}
-                  aria-haspopup="dialog"
-                  onClick={() => {
-                    setActiveDialogCardKey(cardKey);
-                  }}
-                >
-                  {isExportingPng ? "Exporting…" : "Export PNG"}
-                </button>
-                <button
-                  type="button"
-                  className="export"
-                  disabled={!isReady}
-                  onClick={() => onSvg(card)}
-                >
-                  Export SVG (Flat)
-                </button>
+                <div className="gallery-card-actions">
+                  <button
+                    type="button"
+                    className="export"
+                    disabled={!isReady || isExportingPng}
+                    aria-haspopup="dialog"
+                    onClick={() => {
+                      if (card && isReady) {
+                        setActiveDialogCardKey(cardKey);
+                      }
+                    }}
+                  >
+                    {isExportingPng ? "Exporting…" : "Export PNG"}
+                  </button>
+                  <button
+                    type="button"
+                    className="export"
+                    disabled={!isReady}
+                    onClick={() => {
+                      if (card && isReady) {
+                        onSvg(card);
+                      }
+                    }}
+                  >
+                    Export SVG (Flat)
+                  </button>
+                </div>
               </div>
             </article>
           );
