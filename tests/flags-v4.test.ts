@@ -321,7 +321,7 @@ test('generateFlagV4 approximates 42/45/11/2% visible color distribution, balanc
 
 test('generateFlagV4 advances after candidate rejection and enforces all checks on reserve fallback', async () => {
   // 1. Natural national-pattern rejection seed advances past attempt 0 to a compliant candidate.
-  const naturalRejectedSeed = makeV4Seed('v4:nat-7600');
+  const naturalRejectedSeed = makeV4Seed('v4:nat-2843');
   const observedAttempts: number[] = [];
   const naturalDesign = await generateFlagV4(naturalRejectedSeed, SIZE_3_2, {
     isCandidateRejected: (ctx) => {
