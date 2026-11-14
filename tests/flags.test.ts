@@ -19,6 +19,7 @@ import { renderFlagSvg, renderLegacyDesign, rewriteSvgRootDimensions } from "../
 import { flagSymbols } from "../src/flags/symbols.ts";
 import { createRandomSeed, parseSeed, seedState, type Seed } from "../src/flags/seed.ts";
 import { generateFlag } from "../src/flags/generate.ts";
+import { generateFlagV3 } from "../src/flags/generate-v3.ts";
 
 interface WasmModule {
   initSync?: (arg: { module: BufferSource }) => unknown;
@@ -865,11 +866,11 @@ const BASELINE_LEGACY_SVG_FINGERPRINTS: Readonly<Record<number, string>> = {
 };
 
 const BASELINE_V2_SVG_FINGERPRINTS: Readonly<Record<string, string>> = {
-  "v2:2": "98ebbd29d9a78241dc16a6a62537a8d0bd9b26b75394280af44635dea1227fa0",
+  "v2:2": "7158cc6359959885c08a623484127a5fddc6fa463aa082f165849b851999f68b",
   "v2:3": "6d6a6c86b4cbe0a5a74934f4fb581c800b69214eb5cd965b2837ed5a24e19113",
   "v2:5": "ec2f245b36d56bc5a0bb653d742b75c59e9eaefd173550dfd95a0c22221b980a",
   "v2:12": "8dcb541668ea489518aed8b86ba300456dea8c0bdaf73c11840b3070c3102aa4",
-  "v2:15": "ad90a41e5a0fef2175843b232d00491932e5aa60024c77f135b7ee761fca2c60",
+  "v2:15": "1b4bad69d3bbe7c5f937b37b41acb4e451d8d35f7d34abf0f8f2166736d05aa2",
   "v2:27": "0b9a0e24f0b78af2a5b2a6a2c7ab0f72252f4f241b6e5771a82a130038afe1a2",
   "v2:40": "222067ab7957cfdfa761ff711631814d7db18dd266d5cabd5b27343273ea2587",
   "v2:46": "74bca3b124f51cdbe5fc6609c3dfc819d0778933114bbff8c469a0a8c02f9fbd",
@@ -923,4 +924,179 @@ test("rewriteSvgRootDimensions updates root width/height while keeping viewBox a
   assert.match(addedDims, /<svg[^>]*viewBox="0 0 768 512"/);
   assert.match(addedDims, /<svg[^>]*width="1920"/);
   assert.match(addedDims, /<svg[^>]*height="1280"/);
+});
+
+function countRectElements(svg: string): string[] {
+  return svg.match(/<rect\b[^>]*\/>/g) ?? [];
+}
+
+test("renderFlagSvg merges consecutive abutting opaque rects on both axes without mutating FlagDesign", async () => {
+  // 1. Vertical adjacency (top-to-bottom and bottom-to-top) and chained 3-rect merge.
+  const verticalDesign: FlagDesign = {
+    size: { width: 768, height: 512 },
+    layers: [
+      { kind: "rect", box: { x: 0, y: 0, width: 768, height: 128 }, fill: "#14532d" },
+      { kind: "rect", box: { x: 0, y: 128, width: 768, height: 256 }, fill: "#14532d" },
+      { kind: "rect", box: { x: 0, y: 384, width: 768, height: 128 }, fill: "#14532d" },
+    ],
+  };
+  const verticalSnapshot = structuredClone(verticalDesign);
+  const verticalSvg = renderFlagSvg(verticalDesign);
+  assert.deepEqual(
+    countRectElements(verticalSvg),
+    ['<rect x="0" y="0" width="768" height="512" fill="#14532d"/>'],
+  );
+  assert.deepEqual(verticalDesign, verticalSnapshot, "FlagDesign must not be mutated");
+
+  const reverseVerticalSvg = renderFlagSvg({
+    size: { width: 200, height: 100 },
+    layers: [
+      { kind: "rect", box: { x: 0, y: 40, width: 200, height: 60 }, fill: "#1d4ed8" },
+      { kind: "rect", box: { x: 0, y: 0, width: 200, height: 40 }, fill: "#1d4ed8" },
+    ],
+  });
+  assert.deepEqual(
+    countRectElements(reverseVerticalSvg),
+    ['<rect x="0" y="0" width="200" height="100" fill="#1d4ed8"/>'],
+  );
+
+  // 2. Horizontal adjacency (left-to-right and right-to-left) and chained 3-rect merge.
+  const horizontalSvg = renderFlagSvg({
+    size: { width: 300, height: 200 },
+    layers: [
+      { kind: "rect", box: { x: 0, y: 0, width: 100, height: 200 }, fill: "#b91c1c" },
+      { kind: "rect", box: { x: 100, y: 0, width: 120, height: 200 }, fill: "#b91c1c" },
+      { kind: "rect", box: { x: 220, y: 0, width: 80, height: 200 }, fill: "#b91c1c" },
+    ],
+  });
+  assert.deepEqual(
+    countRectElements(horizontalSvg),
+    ['<rect x="0" y="0" width="300" height="200" fill="#b91c1c"/>'],
+  );
+
+  const reverseHorizontalSvg = renderFlagSvg({
+    size: { width: 300, height: 200 },
+    layers: [
+      { kind: "rect", box: { x: 180, y: 0, width: 120, height: 200 }, fill: "#0f766e" },
+      { kind: "rect", box: { x: 0, y: 0, width: 180, height: 200 }, fill: "#0f766e" },
+    ],
+  });
+  assert.deepEqual(
+    countRectElements(reverseHorizontalSvg),
+    ['<rect x="0" y="0" width="300" height="200" fill="#0f766e"/>'],
+  );
+
+  // 3. 2x2 grid folding across horizontal then vertical axes + floating-point precision tolerance.
+  const gridSvg = renderFlagSvg({
+    size: { width: 100, height: 100 },
+    layers: [
+      { kind: "rect", box: { x: 0, y: 0, width: 0.1 + 0.2, height: 50 }, fill: "#111827" },
+      { kind: "rect", box: { x: 0.3, y: 0, width: 99.7, height: 50 }, fill: "#111827" },
+      { kind: "rect", box: { x: 0, y: 50, width: 40, height: 50 }, fill: "#111827" },
+      { kind: "rect", box: { x: 40, y: 50, width: 60, height: 50 }, fill: "#111827" },
+    ],
+  });
+  assert.deepEqual(
+    countRectElements(gridSvg),
+    ['<rect x="0" y="0" width="100" height="100" fill="#111827"/>'],
+  );
+
+  // 4. Repro seed v3:53ceb200cb61c1aef8995be9710c7771 merges its 3 background bands while keeping design.layers intact.
+  const reproParsed = parseSeed("v3:53ceb200cb61c1aef8995be9710c7771");
+  assert.equal(reproParsed.ok, true);
+  if (reproParsed.ok && reproParsed.seed.version === "v3") {
+    const repro = await generateFlagV3(reproParsed.seed, { width: 768, height: 512 });
+    assert.equal(repro.compositionId, "wedge-hoist-center");
+    assert.equal(layersByKind(repro.flag.layers, "rect").length, 3);
+    const reproSvg = renderFlagSvg(repro.flag, flagSymbols);
+    assert.deepEqual(
+      countRectElements(reproSvg),
+      ['<rect x="0" y="0" width="768" height="512" fill="#14532d"/>'],
+    );
+    assert.equal(layersByKind(repro.flag.layers, "rect").length, 3);
+  }
+});
+
+test("renderFlagSvg preserves gaps, partial edges, different fills, transparency, and drawing order", () => {
+  // Real gaps (even small 0.001px) must NOT be bridged.
+  const gappedSvg = renderFlagSvg({
+    size: { width: 200, height: 200 },
+    layers: [
+      { kind: "rect", box: { x: 0, y: 0, width: 200, height: 50 }, fill: "#14532d" },
+      { kind: "rect", box: { x: 0, y: 50.001, width: 200, height: 50 }, fill: "#14532d" },
+      { kind: "rect", box: { x: 0, y: 120, width: 99.999, height: 40 }, fill: "#14532d" },
+      { kind: "rect", box: { x: 100, y: 120, width: 100, height: 40 }, fill: "#14532d" },
+    ],
+  });
+  assert.equal(countRectElements(gappedSvg).length, 4);
+
+  // Partial edge abutment (union is not a single rectangle) must NOT merge.
+  const partialEdgeSvg = renderFlagSvg({
+    size: { width: 200, height: 200 },
+    layers: [
+      { kind: "rect", box: { x: 0, y: 0, width: 100, height: 50 }, fill: "#14532d" },
+      { kind: "rect", box: { x: 0, y: 50, width: 150, height: 50 }, fill: "#14532d" },
+      { kind: "rect", box: { x: 0, y: 100, width: 80, height: 50 }, fill: "#14532d" },
+      { kind: "rect", box: { x: 80, y: 100, width: 80, height: 40 }, fill: "#14532d" },
+    ],
+  });
+  assert.equal(countRectElements(partialEdgeSvg).length, 4);
+
+  // Different fills must NOT merge.
+  const diffFillsSvg = renderFlagSvg({
+    size: { width: 200, height: 200 },
+    layers: [
+      { kind: "rect", box: { x: 0, y: 0, width: 200, height: 100 }, fill: "#14532d" },
+      { kind: "rect", box: { x: 0, y: 100, width: 200, height: 100 }, fill: "#b91c1c" },
+    ],
+  });
+  assert.equal(countRectElements(diffFillsSvg).length, 2);
+
+  // Non-opaque fills / transparencies must NOT merge, while explicit opaque rgba merges.
+  const transparentCases = [
+    "#14532d80",
+    "#1458",
+    "rgba(20, 83, 45, 0.5)",
+    "rgb(20 83 45 / 0.5)",
+    "hsla(144, 61%, 20%, 0.5)",
+    "transparent",
+    "currentColor",
+  ];
+  for (const fill of transparentCases) {
+    const svg = renderFlagSvg({
+      size: { width: 200, height: 200 },
+      layers: [
+        { kind: "rect", box: { x: 0, y: 0, width: 200, height: 100 }, fill },
+        { kind: "rect", box: { x: 0, y: 100, width: 200, height: 100 }, fill },
+      ],
+    });
+    assert.equal(countRectElements(svg).length, 2, `Expected non-opaque fill "${fill}" not to merge`);
+  }
+
+  const opaqueRgbaSvg = renderFlagSvg({
+    size: { width: 200, height: 200 },
+    layers: [
+      { kind: "rect", box: { x: 0, y: 0, width: 200, height: 100 }, fill: "rgba(20, 83, 45, 1)" },
+      { kind: "rect", box: { x: 0, y: 100, width: 200, height: 100 }, fill: "rgba(20, 83, 45, 1)" },
+    ],
+  });
+  assert.deepEqual(
+    countRectElements(opaqueRgbaSvg),
+    ['<rect x="0" y="0" width="200" height="200" fill="rgba(20, 83, 45, 1)"/>'],
+  );
+
+  // Intervening non-rect layer preserves exact drawing order and prevents merging across it.
+  const interleavedSvg = renderFlagSvg({
+    size: { width: 200, height: 200 },
+    layers: [
+      { kind: "rect", box: { x: 0, y: 0, width: 200, height: 100 }, fill: "#14532d" },
+      { kind: "polygon", points: [[0, 0], [100, 100], [0, 200]], fill: "#ffffff" },
+      { kind: "rect", box: { x: 0, y: 100, width: 200, height: 100 }, fill: "#14532d" },
+    ],
+  });
+  assert.equal(countRectElements(interleavedSvg).length, 2);
+  const rect1Idx = interleavedSvg.indexOf('<rect x="0" y="0"');
+  const polyIdx = interleavedSvg.indexOf('<polygon');
+  const rect2Idx = interleavedSvg.indexOf('<rect x="0" y="100"');
+  assert.ok(rect1Idx < polyIdx && polyIdx < rect2Idx, "Drawing order must be preserved");
 });

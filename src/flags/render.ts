@@ -62,6 +62,147 @@ function assertColorCount(colors: readonly string[], required: number, layoutTyp
   }
 }
 
+const RECT_MERGE_EPSILON = 1e-9;
+
+const SUPPORTED_COLOR_FUNCTIONS = new Set([
+  'rgb',
+  'rgba',
+  'hsl',
+  'hsla',
+  'hwb',
+  'lab',
+  'lch',
+  'oklab',
+  'oklch',
+  'color',
+]);
+
+function coordsMatch(a: number, b: number): boolean {
+  return Math.abs(a - b) <= RECT_MERGE_EPSILON;
+}
+
+function parseCssAlpha(rawAlpha: string): number | null {
+  const token = rawAlpha.trim();
+  if (token.length === 0) {
+    return null;
+  }
+  if (token.endsWith('%')) {
+    const num = Number(token.slice(0, -1));
+    return Number.isFinite(num) ? num / 100 : null;
+  }
+  const num = Number(token);
+  return Number.isFinite(num) ? num : null;
+}
+
+function isOpaqueFill(fill: string): boolean {
+  const normalized = fill.trim().toLowerCase();
+  if (
+    normalized.length === 0 ||
+    normalized === 'transparent' ||
+    normalized === 'currentcolor' ||
+    normalized === 'none' ||
+    normalized === 'inherit' ||
+    normalized === 'initial' ||
+    normalized === 'unset'
+  ) {
+    return false;
+  }
+
+  if (normalized.startsWith('#')) {
+    if (/^#[0-9a-f]{3}$/.test(normalized) || /^#[0-9a-f]{6}$/.test(normalized)) {
+      return true;
+    }
+    if (/^#[0-9a-f]{4}$/.test(normalized)) {
+      return normalized[4] === 'f';
+    }
+    if (/^#[0-9a-f]{8}$/.test(normalized)) {
+      return normalized.slice(7) === 'ff';
+    }
+    return false;
+  }
+
+  const fnMatch = /^([a-z-]+)\((.*)\)$/.exec(normalized);
+  if (fnMatch) {
+    const fnName = fnMatch[1];
+    const args = fnMatch[2];
+    if (!SUPPORTED_COLOR_FUNCTIONS.has(fnName) || args.includes('var(') || args.includes('calc(')) {
+      return false;
+    }
+    const slashIdx = args.lastIndexOf('/');
+    if (slashIdx !== -1) {
+      const alpha = parseCssAlpha(args.slice(slashIdx + 1));
+      return alpha !== null && alpha >= 1;
+    }
+    if (fnName === 'rgb' || fnName === 'rgba' || fnName === 'hsl' || fnName === 'hsla') {
+      const commaParts = args.split(',');
+      if (commaParts.length === 4) {
+        const alpha = parseCssAlpha(commaParts[3]);
+        return alpha !== null && alpha >= 1;
+      }
+      if (commaParts.length === 3) {
+        return true;
+      }
+      const spaceParts = args.trim().split(/\s+/);
+      return spaceParts.length === 3;
+    }
+    return true;
+  }
+
+  return /^[a-z]+$/.test(normalized);
+}
+
+type RectLayer = Extract<FlagLayer, { kind: 'rect' }>;
+
+function tryMergeAdjacentRects(a: RectLayer, b: RectLayer): RectLayer | null {
+  if (!isOpaqueFill(a.fill) || !isOpaqueFill(b.fill)) {
+    return null;
+  }
+  if (a.fill.trim().toLowerCase() !== b.fill.trim().toLowerCase()) {
+    return null;
+  }
+
+  const ab = a.box;
+  const bb = b.box;
+
+  // Vertical adjacency: shared x and width, abutting along a full horizontal edge.
+  if (coordsMatch(ab.x, bb.x) && coordsMatch(ab.width, bb.width)) {
+    if (coordsMatch(ab.y + ab.height, bb.y)) {
+      return {
+        kind: 'rect',
+        box: { x: ab.x, y: ab.y, width: ab.width, height: bb.y + bb.height - ab.y },
+        fill: a.fill,
+      };
+    }
+    if (coordsMatch(bb.y + bb.height, ab.y)) {
+      return {
+        kind: 'rect',
+        box: { x: ab.x, y: bb.y, width: ab.width, height: ab.y + ab.height - bb.y },
+        fill: a.fill,
+      };
+    }
+  }
+
+  // Horizontal adjacency: shared y and height, abutting along a full vertical edge.
+  if (coordsMatch(ab.y, bb.y) && coordsMatch(ab.height, bb.height)) {
+    if (coordsMatch(ab.x + ab.width, bb.x)) {
+      return {
+        kind: 'rect',
+        box: { x: ab.x, y: ab.y, width: bb.x + bb.width - ab.x, height: ab.height },
+        fill: a.fill,
+      };
+    }
+    if (coordsMatch(bb.x + bb.width, ab.x)) {
+      return {
+        kind: 'rect',
+        box: { x: bb.x, y: ab.y, width: ab.x + ab.width - bb.x, height: ab.height },
+        fill: a.fill,
+      };
+    }
+  }
+
+  return null;
+}
+
 /**
  * Converts a v1 LegacyLayout descriptor into typed FlagDesign layers in `size` coordinates.
  */
@@ -278,10 +419,10 @@ export function renderFlagSvg(design: FlagDesign, symbols?: SymbolCatalog): stri
 
   const wStr = formatNumber(design.size.width);
   const hStr = formatNumber(design.size.height);
-  const lines: string[] = [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${wStr} ${hStr}" width="${wStr}" height="${hStr}">`,
-  ];
+  type BufferedItem =
+    | { kind: 'rect'; layer: RectLayer }
+    | { kind: 'rendered'; lines: string[] };
+  const buffered: BufferedItem[] = [];
 
   for (let idx = 0; idx < design.layers.length; idx++) {
     const layer = design.layers[idx];
@@ -291,10 +432,16 @@ export function renderFlagSvg(design: FlagDesign, symbols?: SymbolCatalog): stri
     switch (layer.kind) {
       case 'rect': {
         assertValidBox(layer.box, `layers[${idx}].box`);
-        const { x, y, width, height } = layer.box;
-        lines.push(
-          `  <rect x="${formatNumber(x)}" y="${formatNumber(y)}" width="${formatNumber(width)}" height="${formatNumber(height)}" fill="${fill}"/>`,
-        );
+        let current: RectLayer = layer;
+        while (buffered.length > 0) {
+          const prev = buffered[buffered.length - 1];
+          if (prev.kind !== 'rect') break;
+          const merged = tryMergeAdjacentRects(prev.layer, current);
+          if (!merged) break;
+          buffered.pop();
+          current = merged;
+        }
+        buffered.push({ kind: 'rect', layer: current });
         break;
       }
 
@@ -307,7 +454,10 @@ export function renderFlagSvg(design: FlagDesign, symbols?: SymbolCatalog): stri
           assertFinite(py, `layers[${idx}].points[${pIdx}][1]`);
           return `${formatNumber(px)},${formatNumber(py)}`;
         });
-        lines.push(`  <polygon points="${pts.join(' ')}" fill="${fill}"/>`);
+        buffered.push({
+          kind: 'rendered',
+          lines: [`  <polygon points="${pts.join(' ')}" fill="${fill}"/>`],
+        });
         break;
       }
 
@@ -315,9 +465,12 @@ export function renderFlagSvg(design: FlagDesign, symbols?: SymbolCatalog): stri
         assertFinite(layer.center[0], `layers[${idx}].center[0]`);
         assertFinite(layer.center[1], `layers[${idx}].center[1]`);
         assertPositive(layer.radius, `layers[${idx}].radius`);
-        lines.push(
-          `  <circle cx="${formatNumber(layer.center[0])}" cy="${formatNumber(layer.center[1])}" r="${formatNumber(layer.radius)}" fill="${fill}"/>`,
-        );
+        buffered.push({
+          kind: 'rendered',
+          lines: [
+            `  <circle cx="${formatNumber(layer.center[0])}" cy="${formatNumber(layer.center[1])}" r="${formatNumber(layer.radius)}" fill="${fill}"/>`,
+          ],
+        });
         break;
       }
 
@@ -342,9 +495,9 @@ export function renderFlagSvg(design: FlagDesign, symbols?: SymbolCatalog): stri
         const tx = layer.box.x + (layer.box.width - scaledW) / 2 - vb.x * scale;
         const ty = layer.box.y + (layer.box.height - scaledH) / 2 - vb.y * scale;
 
-        lines.push(
+        const symbolLines: string[] = [
           `  <g transform="translate(${formatNumber(tx)} ${formatNumber(ty)}) scale(${formatNumber(scale)})" fill="${fill}">`,
-        );
+        ];
         for (let pIdx = 0; pIdx < geom.paths.length; pIdx++) {
           const path = geom.paths[pIdx];
           if (typeof path.d !== 'string' || path.d.trim().length === 0) {
@@ -357,16 +510,32 @@ export function renderFlagSvg(design: FlagDesign, symbols?: SymbolCatalog): stri
               `Invalid geometry for symbol "${layer.id}": paths[${pIdx}].fillRule must be "nonzero" or "evenodd"`,
             );
           }
-          lines.push(
+          symbolLines.push(
             `    <path d="${escapeXmlAttr(path.d)}" fill-rule="${path.fillRule}"/>`,
           );
         }
-        lines.push('  </g>');
+        symbolLines.push('  </g>');
+        buffered.push({ kind: 'rendered', lines: symbolLines });
         break;
       }
     }
   }
 
+  const lines: string[] = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${wStr} ${hStr}" width="${wStr}" height="${hStr}">`,
+  ];
+  for (const item of buffered) {
+    if (item.kind === 'rect') {
+      const { x, y, width, height } = item.layer.box;
+      const fill = escapeXmlAttr(item.layer.fill);
+      lines.push(
+        `  <rect x="${formatNumber(x)}" y="${formatNumber(y)}" width="${formatNumber(width)}" height="${formatNumber(height)}" fill="${fill}"/>`,
+      );
+    } else {
+      lines.push(...item.lines);
+    }
+  }
   lines.push('</svg>');
   return lines.join('\n');
 }
