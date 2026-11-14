@@ -1,10 +1,44 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
+import type { Seed } from "../flags/seed.ts";
 import type { FlagSize, LegacyLayout } from "../flags/types.ts";
 import type {
   WorkerRequest,
   WorkerResponse,
 } from "../workers/flag.worker.ts";
 import type { FilterType, FlagEffects } from "./raster.ts";
+
+const textEncoder = new TextEncoder();
+
+function canonicalSeedKey(seed: Seed): string {
+  switch (seed.version) {
+    case "v1":
+      return `v1:${seed.value}`;
+    case "v2":
+      return `v2:${seed.value}`;
+    case "v3":
+      return seed.value.startsWith("v3:") ? seed.value : `v3:${seed.value}`;
+  }
+}
+
+/**
+ * Deterministically derives an unsigned 32-bit integer for procedural fabric
+ * shading from a seed's version (`v1` | `v2` | `v3`) and canonical seed value.
+ */
+export function deriveFabricSeed(seed: Seed): number {
+  const bytes = textEncoder.encode(canonicalSeedKey(seed));
+  // FNV-1a 32-bit followed by Murmur3 fmix32 for full avalanche on short/sequential seeds.
+  let hash = 0x811c9dc5;
+  for (const byte of bytes) {
+    hash ^= byte;
+    hash = Math.imul(hash, 0x01000193);
+  }
+  hash ^= hash >>> 16;
+  hash = Math.imul(hash, 0x85ebca6b);
+  hash ^= hash >>> 13;
+  hash = Math.imul(hash, 0xc2b2ae35);
+  hash ^= hash >>> 16;
+  return hash >>> 0;
+}
 
 type RequestPayload =
   | { action: "describe"; seed: number }
@@ -14,6 +48,7 @@ type RequestPayload =
       pixels: ArrayBuffer;
       fabric: boolean;
       filter: FilterType;
+      fabricSeed?: number;
     };
 
 type PendingRequest = {
@@ -21,13 +56,16 @@ type PendingRequest = {
   reject: (err: Error) => void;
 };
 
+export type ApplyFlagEffects = (
+  pixels: Uint8ClampedArray,
+  size: FlagSize,
+  effects: FlagEffects,
+  seed: Seed,
+) => Promise<Uint8ClampedArray>;
+
 export type FlagWorkerApi = Readonly<{
   describeLegacy: (seed: number) => Promise<LegacyLayout>;
-  applyEffects: (
-    pixels: Uint8ClampedArray,
-    size: FlagSize,
-    effects: FlagEffects,
-  ) => Promise<Uint8ClampedArray>;
+  applyEffects: ApplyFlagEffects;
 }>;
 
 /**
@@ -107,6 +145,9 @@ export function useFlagWorker(): FlagWorkerApi {
               pixels: payload.pixels,
               fabric: payload.fabric,
               filter: payload.filter,
+              ...(payload.fabricSeed !== undefined
+                ? { fabricSeed: payload.fabricSeed }
+                : {}),
             };
 
       return new Promise<WorkerResponse>((resolve, reject) => {
@@ -143,14 +184,16 @@ export function useFlagWorker(): FlagWorkerApi {
     [sendWorkerRequest],
   );
 
-  const applyEffects = useCallback(
+  const applyEffects = useCallback<ApplyFlagEffects>(
     async (
       pixels: Uint8ClampedArray,
       size: FlagSize,
       effects: FlagEffects,
+      seed: Seed,
     ): Promise<Uint8ClampedArray> => {
       // Copy into an owned buffer so transferring never detaches caller/cached memory.
       const ownedPixels = new Uint8ClampedArray(pixels);
+      const fabricSeed = effects.fabric ? deriveFabricSeed(seed) : undefined;
       const response = await sendWorkerRequest(
         {
           action: "effects",
@@ -158,6 +201,7 @@ export function useFlagWorker(): FlagWorkerApi {
           pixels: ownedPixels.buffer,
           fabric: effects.fabric,
           filter: effects.filter,
+          ...(fabricSeed !== undefined ? { fabricSeed } : {}),
         },
         [ownedPixels.buffer],
       );

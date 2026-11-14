@@ -10,6 +10,7 @@ import {
   type EnqueueRaster,
   type FlagEffects,
 } from "./raster.ts";
+import type { ApplyFlagEffects } from "./useFlagWorker.ts";
 
 export type FlagPreviewOptions = Readonly<{
   batchKey: string;
@@ -17,11 +18,7 @@ export type FlagPreviewOptions = Readonly<{
   size: FlagSize;
   effects: FlagEffects;
   previewToken: number;
-  applyEffects: (
-    pixels: Uint8ClampedArray,
-    size: FlagSize,
-    effects: FlagEffects,
-  ) => Promise<Uint8ClampedArray>;
+  applyEffects: ApplyFlagEffects;
   enqueueRaster?: EnqueueRaster;
 }>;
 
@@ -189,10 +186,15 @@ export function useFlagPreviews(options: FlagPreviewOptions): FlagPreviewState {
           previewRasterCacheRef.current.set(rasterCacheKey, basePixels);
         }
 
-        const processedPixels = await applyEffects(basePixels, previewSize, {
-          fabric,
-          filter,
-        });
+        const processedPixels = await applyEffects(
+          basePixels,
+          previewSize,
+          {
+            fabric,
+            filter,
+          },
+          flag.seed,
+        );
         if (activePreviewKeyRef.current !== previewKey) return;
 
         const pngBlob = await renderPixelsToPngBlob(processedPixels, previewSize);
