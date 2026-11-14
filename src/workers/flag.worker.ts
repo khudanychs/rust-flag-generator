@@ -44,6 +44,7 @@ export type WorkerRequest =
       pixels: ArrayBuffer;
       fabric: boolean;
       filter: "none" | "grayscale" | "invert" | "vignette";
+      fabricSeed?: number;
     };
 
 export type WorkerResponse =
@@ -216,7 +217,7 @@ export async function handleRequest(
     }
 
     if (request.action === "effects") {
-      const { size, pixels, fabric, filter } = request;
+      const { size, pixels, fabric, filter, fabricSeed } = request;
       if (
         !size ||
         !isPositiveInt(size.width) ||
@@ -254,6 +255,15 @@ export async function handleRequest(
       ) {
         return { id, action: "error", message: `Unsupported filter: ${String(filter)}` };
       }
+      if (
+        fabricSeed !== undefined &&
+        (!isFiniteNumber(fabricSeed) ||
+          !Number.isInteger(fabricSeed) ||
+          fabricSeed < 0 ||
+          fabricSeed > 0xffff_ffff)
+      ) {
+        return { id, action: "error", message: "Invalid fabric seed" };
+      }
 
       await ensureInit();
       const result = apply_flag_effects(
@@ -261,7 +271,8 @@ export async function handleRequest(
         size.width,
         size.height,
         fabric,
-        filter
+        filter,
+        fabricSeed
       );
       return { id, action: "effects", pixels: toArrayBuffer(result) };
     }

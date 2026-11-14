@@ -10,17 +10,14 @@ import {
   type EnqueueRaster,
   type FlagEffects,
 } from "./raster.ts";
+import type { ApplyFlagEffects } from "./useFlagWorker.ts";
 
 export type FlagExportOptions = Readonly<{
   batchKey: string;
   previewKey: string;
   size: FlagSize;
   effects: FlagEffects;
-  applyEffects: (
-    pixels: Uint8ClampedArray,
-    size: FlagSize,
-    effects: FlagEffects,
-  ) => Promise<Uint8ClampedArray>;
+  applyEffects: ApplyFlagEffects;
   enqueueRaster?: EnqueueRaster;
 }>;
 
@@ -111,10 +108,15 @@ export function useFlagExport(options: FlagExportOptions): FlagExportActions {
             rasterized.data,
           );
           if (targetFabric || targetFilter !== "none") {
-            outputPixels = await applyEffects(outputPixels, targetSize, {
-              fabric: targetFabric,
-              filter: targetFilter,
-            });
+            outputPixels = await applyEffects(
+              outputPixels,
+              targetSize,
+              {
+                fabric: targetFabric,
+                filter: targetFilter,
+              },
+              flag.seed,
+            );
             if (isStale()) return;
           }
 

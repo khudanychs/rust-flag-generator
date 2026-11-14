@@ -143,13 +143,23 @@ function assertImagesMatch(
 }
 
 async function setSeed(seedInput: Locator, seed: string | number): Promise<void> {
-  await seedInput.fill(String(seed));
+  const target = String(seed);
+  await seedInput.fill(target);
+  if ((await seedInput.inputValue()) !== target) {
+    await seedInput.fill(target);
+  }
+  await expect(seedInput).toHaveValue(target);
   await seedInput.press("Enter");
 }
 
 async function setBatchCount(page: Page, count: string | number): Promise<void> {
   const countInput = page.getByLabel(/count|batch/i);
-  await countInput.fill(String(count));
+  const target = String(count);
+  await countInput.fill(target);
+  if ((await countInput.inputValue()) !== target) {
+    await countInput.fill(target);
+  }
+  await expect(countInput).toHaveValue(target);
 }
 
 function galleryCards(page: Page): Locator {
@@ -279,6 +289,319 @@ export async function verifyResponsiveGallery(
     path: screenshotPath,
     contentType: "image/png",
   });
+}
+
+interface FrameLayoutSample {
+  phase: string;
+  cardCount: number;
+  status: string;
+  seed: string;
+  pngDisabled: boolean;
+  svgDisabled: boolean;
+  hasImg: boolean;
+  metaTop: number;
+  metaBottom: number;
+  pngTop: number;
+  pngBottom: number;
+  svgTop: number;
+  svgBottom: number;
+  mediaWidth: number;
+  mediaHeight: number;
+}
+
+async function measureGenerateStability(
+  page: Page,
+  requirePendingSample: boolean,
+): Promise<void> {
+  const previousSeed = await galleryCards(page).first().getAttribute("data-seed");
+  expect(previousSeed).toBeTruthy();
+
+  await page.evaluate((prevSeed) => {
+    const win = window as unknown as {
+      __layoutSamples?: FrameLayoutSample[];
+      __layoutDone?: Promise<FrameLayoutSample[]>;
+    };
+    const samples: FrameLayoutSample[] = [];
+    win.__layoutSamples = samples;
+
+    const capture = (phase: string): FrameLayoutSample | null => {
+      const cards = Array.from(document.querySelectorAll(".gallery-card"));
+      const card = cards[0];
+      if (!card) {
+        samples.push({
+          phase,
+          cardCount: 0,
+          status: "missing",
+          seed: "",
+          pngDisabled: true,
+          svgDisabled: true,
+          hasImg: false,
+          metaTop: -1,
+          metaBottom: -1,
+          pngTop: -1,
+          pngBottom: -1,
+          svgTop: -1,
+          svgBottom: -1,
+          mediaWidth: 0,
+          mediaHeight: 0,
+        });
+        return null;
+      }
+      const media = card.querySelector(".gallery-card-media");
+      const meta = card.querySelector(".gallery-card-meta");
+      const buttons = Array.from(card.querySelectorAll(".gallery-card-actions button"));
+      const pngBtn = buttons[0] as HTMLButtonElement | undefined;
+      const svgBtn = buttons[1] as HTMLButtonElement | undefined;
+      if (!media || !meta || !pngBtn || !svgBtn) return null;
+
+      const mediaRect = media.getBoundingClientRect();
+      const metaRect = meta.getBoundingClientRect();
+      const pngRect = pngBtn.getBoundingClientRect();
+      const svgRect = svgBtn.getBoundingClientRect();
+      const sample: FrameLayoutSample = {
+        phase,
+        cardCount: cards.length,
+        status: card.getAttribute("data-status") ?? "",
+        seed: card.getAttribute("data-seed") ?? "",
+        pngDisabled: pngBtn.disabled,
+        svgDisabled: svgBtn.disabled,
+        hasImg: Boolean(card.querySelector("img.gallery-card-image")),
+        metaTop: metaRect.top,
+        metaBottom: metaRect.bottom,
+        pngTop: pngRect.top,
+        pngBottom: pngRect.bottom,
+        svgTop: svgRect.top,
+        svgBottom: svgRect.bottom,
+        mediaWidth: mediaRect.width,
+        mediaHeight: mediaRect.height,
+      };
+      samples.push(sample);
+      return sample;
+    };
+
+    capture("baseline");
+
+    const galleryRoot = document.querySelector(".gallery") ?? document.body;
+    let settledFrames = 0;
+    let finished = false;
+
+    win.__layoutDone = new Promise<FrameLayoutSample[]>((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (!finished) capture("mutation");
+      });
+      observer.observe(galleryRoot, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+      });
+
+      const tick = () => {
+        const sample = capture("raf");
+        const img = document.querySelector(".gallery-card img.gallery-card-image") as
+          | HTMLImageElement
+          | null;
+        const isNewReady =
+          sample !== null &&
+          sample.status === "ready" &&
+          sample.seed !== "" &&
+          sample.seed !== prevSeed &&
+          img !== null &&
+          img.complete &&
+          img.naturalWidth > 0;
+
+        if (isNewReady) {
+          settledFrames++;
+          if (settledFrames >= 3) {
+            finished = true;
+            observer.disconnect();
+            resolve(samples);
+            return;
+          }
+        }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+  }, previousSeed);
+
+  await page.getByRole("button", { name: /generate/i }).click();
+
+  const samples = await page.evaluate(async () => {
+    const win = window as unknown as {
+      __layoutDone?: Promise<FrameLayoutSample[]>;
+    };
+    return await win.__layoutDone!;
+  });
+
+  expect(samples.length).toBeGreaterThan(2);
+  const baseline = samples[0];
+  expect(baseline.cardCount).toBe(1);
+  expect(baseline.status).toBe("ready");
+
+  if (requirePendingSample) {
+    const sawPending = samples.some(
+      (s) => s.status !== "ready" && s.pngDisabled && s.svgDisabled,
+    );
+    expect(
+      sawPending,
+      "Expected at least one intermediate non-ready frame with disabled export buttons",
+    ).toBe(true);
+  }
+
+  for (const sample of samples) {
+    expect(sample.cardCount, `cardCount during ${sample.phase}`).toBe(1);
+    if (sample.status !== "ready") {
+      expect(sample.pngDisabled, `PNG disabled when ${sample.status}`).toBe(true);
+      expect(sample.svgDisabled, `SVG disabled when ${sample.status}`).toBe(true);
+    }
+    expect(
+      Math.abs(sample.metaTop - baseline.metaTop),
+      `metaTop shifted during ${sample.phase} (${sample.status})`,
+    ).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs(sample.pngTop - baseline.pngTop),
+      `pngTop shifted during ${sample.phase} (${sample.status})`,
+    ).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs(sample.pngBottom - baseline.pngBottom),
+      `pngBottom shifted during ${sample.phase} (${sample.status})`,
+    ).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs(sample.svgTop - baseline.svgTop),
+      `svgTop shifted during ${sample.phase} (${sample.status})`,
+    ).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs(sample.svgBottom - baseline.svgBottom),
+      `svgBottom shifted during ${sample.phase} (${sample.status})`,
+    ).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs(sample.mediaHeight - baseline.mediaHeight),
+      `mediaHeight shifted during ${sample.phase} (${sample.status})`,
+    ).toBeLessThanOrEqual(1);
+  }
+}
+
+/**
+ * Verifies single-flag desktop fit without vertical overflow across 1280x720,
+ * 1366x768, and 1140x850 viewports, and ensures the seed/actions row stays
+ * steady across intermediate frames from Generate through decoding.
+ */
+export async function verifySingleFlagLayout(page: Page): Promise<void> {
+  const desktopViewports = [
+    { width: 1280, height: 720 },
+    { width: 1366, height: 768 },
+    { width: 1140, height: 850 },
+  ];
+
+  await page.goto("/");
+  await waitForGalleryReady(page, 1);
+
+  for (const vp of desktopViewports) {
+    await page.setViewportSize(vp);
+    const metrics = await page.evaluate(() => {
+      const card = document.querySelector(".gallery-card");
+      const media = card?.querySelector(".gallery-card-media");
+      const meta = card?.querySelector(".gallery-card-meta");
+      const buttons = Array.from(
+        card?.querySelectorAll(".gallery-card-actions button") ?? [],
+      );
+      if (!card || !media || !meta || buttons.length !== 2) return null;
+
+      const mediaRect = media.getBoundingClientRect();
+      const metaRect = meta.getBoundingClientRect();
+      const buttonRects = buttons.map((b) => b.getBoundingClientRect());
+      return {
+        scrollHeight: document.documentElement.scrollHeight,
+        innerHeight: window.innerHeight,
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+        mediaWidth: mediaRect.width,
+        mediaHeight: mediaRect.height,
+        metaTop: metaRect.top,
+        metaBottom: metaRect.bottom,
+        buttons: buttonRects.map((r) => ({
+          top: r.top,
+          bottom: r.bottom,
+          left: r.left,
+          right: r.right,
+          width: r.width,
+          height: r.height,
+        })),
+      };
+    });
+
+    expect(metrics).not.toBeNull();
+    expect(
+      metrics!.scrollHeight,
+      `Vertical overflow at ${vp.width}x${vp.height}`,
+    ).toBeLessThanOrEqual(metrics!.innerHeight + 1);
+    expect(
+      metrics!.scrollWidth,
+      `Horizontal overflow at ${vp.width}x${vp.height}`,
+    ).toBeLessThanOrEqual(metrics!.innerWidth + 1);
+    expect(
+      Math.abs(metrics!.mediaWidth / metrics!.mediaHeight - 1.5),
+      `Aspect ratio preserved at ${vp.width}x${vp.height}`,
+    ).toBeLessThan(0.05);
+    expect(metrics!.metaTop).toBeGreaterThanOrEqual(0);
+    expect(metrics!.metaBottom).toBeLessThanOrEqual(metrics!.innerHeight + 1);
+    for (const btn of metrics!.buttons) {
+      expect(btn.top).toBeGreaterThanOrEqual(0);
+      expect(btn.bottom).toBeLessThanOrEqual(metrics!.innerHeight + 1);
+      expect(btn.left).toBeGreaterThanOrEqual(0);
+      expect(btn.right).toBeLessThanOrEqual(metrics!.innerWidth + 1);
+      expect(btn.width).toBeGreaterThanOrEqual(44);
+      expect(btn.height).toBeGreaterThanOrEqual(44);
+    }
+  }
+
+  // Measure intermediate frames during repeated Generate at 1280x720 with fabric OFF and ON.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await measureGenerateStability(page, false);
+
+  await page.getByLabel(/fabric/i).check();
+  await waitForGalleryReady(page, 1);
+  await measureGenerateStability(page, true);
+
+  await page.getByLabel(/fabric/i).uncheck();
+  await waitForGalleryReady(page, 1);
+}
+
+/**
+ * Verifies that Export SVG (Flat) produces byte-identical output for the same
+ * seed regardless of whether 3D fabric shading and pixel filters are enabled.
+ */
+export async function verifyFlatSvgWithFabric(page: Page): Promise<void> {
+  await page.goto("/");
+  await waitForGalleryReady(page, 1);
+
+  await page.getByLabel(/width/i).fill("768");
+  await page.getByLabel(/height/i).fill("512");
+  await page.getByLabel(/filter/i).selectOption("none");
+  const fabricCheckbox = page.getByLabel(/fabric/i);
+  if (await fabricCheckbox.isChecked()) {
+    await fabricCheckbox.uncheck();
+  }
+  await setSeed(page.getByLabel(/seed/i), "v3:42");
+  await waitForGalleryReady(page, 1);
+
+  const baselineSvg = await downloadCardSvg(page, 0);
+
+  await fabricCheckbox.check();
+  await waitForGalleryReady(page, 1);
+  const fabricOnlySvg = await downloadCardSvg(page, 0);
+  expect(
+    Buffer.from(fabricOnlySvg, "utf8").equals(Buffer.from(baselineSvg, "utf8")),
+    "Flat SVG with fabric ON must be byte-identical to fabric OFF",
+  ).toBe(true);
+
+  await page.getByLabel(/filter/i).selectOption("vignette");
+  await waitForGalleryReady(page, 1);
+  const fabricVignetteSvg = await downloadCardSvg(page, 0);
+  expect(
+    Buffer.from(fabricVignetteSvg, "utf8").equals(Buffer.from(baselineSvg, "utf8")),
+    "Flat SVG with fabric + vignette must be byte-identical to flat baseline",
+  ).toBe(true);
 }
 
 test("resizes to 768x512, verifies PNG/SVG exports, and matches PNG to SVG with effects off", async ({
@@ -809,5 +1132,43 @@ test.describe("Phase B v2 & v3 seed parsing, gallery batching, and responsive UX
       path: screenshotPath,
       contentType: "image/png",
     });
+  });
+
+  test("fits single flag in desktop viewports without overflow and keeps seed/actions steady", async ({
+    page,
+  }, testInfo) => {
+    if (testInfo.project.name === "chromium") {
+      await verifySingleFlagLayout(page);
+
+      // Verify extreme aspect ratios (1:4 and 4:1) preserve ratio and keep controls accessible.
+      await page.setViewportSize({ width: 1280, height: 720 });
+      for (const [w, h, ratio] of [
+        ["256", "1024", 0.25],
+        ["1024", "256", 4.0],
+      ] as const) {
+        await page.getByLabel(/width/i).fill(w);
+        await page.getByLabel(/height/i).fill(h);
+        await waitForGalleryReady(page, 1);
+        const box = await page.locator(".gallery-card-media").boundingBox();
+        expect(box).not.toBeNull();
+        expect(Math.abs(box!.width / box!.height - ratio)).toBeLessThan(0.05);
+      }
+    }
+
+    // Verify 320px mobile single-card mode preserves stability and zero horizontal overflow.
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.goto("/");
+    await waitForGalleryReady(page, 1);
+    const mobileOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+    expect(mobileOverflow).toBeLessThanOrEqual(1);
+    await measureGenerateStability(page, false);
+  });
+
+  test("keeps exported flat SVG byte-identical with fabric and filter enabled", async ({
+    page,
+  }) => {
+    await verifyFlatSvgWithFabric(page);
   });
 });
