@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Flag Generator — Benchmarks &amp; Parity Harness</title>
+  </head>
+  <body>
+    <main>
+      <h1>Flag Generator Benchmarks &amp; Parity</h1>
+      <div>
+        <button id="btn-parity" type="button">Verify Parity</button>
+        <button id="btn-batch" type="button">Run Sample Batch</button>
+        <button id="btn-micro" type="button">Run Microbenchmarks</button>
+        <button id="btn-pixel" type="button">Run Pixel Benchmark (768x512)</button>
+      </div>
+      <pre id="bench-output">Ready.</pre>
+    </main>
+    <script type="module" src="/benchmarks/flags.ts"></script>
+  </body>
+</html>
