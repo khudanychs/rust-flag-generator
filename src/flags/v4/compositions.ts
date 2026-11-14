@@ -514,8 +514,9 @@ const dividedHorizontal: V4Composition = {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
     if (colorCount === 2) {
       const mode = rng.pick(['equal', 'weighted-top', 'weighted-bot', 'fess', 'offset-bar'] as const);
-      const offsetY = rng.pick([0.22, 0.62] as const);
-      const fessH = rng.pick([0.44, 0.56] as const);
+      const offsetY = rng.pick([0.18, 0.28, 0.6] as const);
+      const barH = rng.pick([0.16, 0.22] as const);
+      const fessH = rng.pick([0.36, 0.46, 0.56] as const);
       return (size) => {
         assertValidSize(size);
         const { width: w, height: h } = size;
@@ -535,7 +536,6 @@ const dividedHorizontal: V4Composition = {
           fracs = [edge, fessH, edge];
           roles = ['field', 'secondary', 'field'];
         } else {
-          const barH = 0.2;
           fracs = [offsetY, barH, 1 - offsetY - barH];
           roles = ['field', 'secondary', 'field'];
         }
@@ -661,7 +661,7 @@ const dividedVertical: V4Composition = {
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
     if (colorCount === 2) {
-      const mode = rng.pick(['equal', 'hoist-third', 'hoist-two-thirds', 'pale'] as const);
+      const mode = rng.pick(['equal', 'hoist-third', 'hoist-two-thirds', 'pale', 'offset-pale'] as const);
       return (size) => {
         assertValidSize(size);
         const { width: w, height: h } = size;
@@ -672,9 +672,11 @@ const dividedVertical: V4Composition = {
               ? [0.34, 0.66]
               : mode === 'hoist-two-thirds'
                 ? [0.66, 0.34]
-                : [0.24, 0.52, 0.24];
+                : mode === 'pale'
+                  ? [0.24, 0.52, 0.24]
+                  : [0.16, 0.22, 0.62];
         const roles: readonly V4ColorRole[] =
-          mode === 'pale' ? ['field', 'secondary', 'field'] : ['field', 'secondary'];
+          mode === 'pale' || mode === 'offset-pale' ? ['field', 'secondary', 'field'] : ['field', 'secondary'];
         const shapes = buildVerticalBandShapes(w, h, fracs, roles);
         return makeLayout(
           this.id,
@@ -793,7 +795,7 @@ const dividedQuartered: V4Composition = {
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
     const sxFrac = rng.pick([0.5, 0.38, 0.62] as const);
-    const syFrac = rng.pick([0.5, 0.42] as const);
+    const syFrac = rng.pick([0.5, 0.42, 0.58] as const);
     const crossFrac = rng.pick([0.07, 0.1] as const);
 
     return (size) => {
@@ -860,12 +862,13 @@ const dividedQuartered: V4Composition = {
 const dividedFessMotif: V4Composition = {
   id: 'divided-fess-motif',
   family: 'divided',
-  colorCounts: [3, 4, 5],
+  colorCounts: [2, 3, 4, 5],
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
     const arrangement = rng.pick(['single', 'rhythm-3'] as const);
-    const bandFrac = rng.pick([0.48, 0.56] as const);
+    const bandFrac = rng.pick([0.46, 0.56] as const);
     const trimFrac = rng.pick([0.045, 0.065] as const);
+    const twoColorFieldFess = colorCount === 2 && rng.chance(0.45);
     const motifId =
       arrangement === 'rhythm-3'
         ? pickMotif('small', rng)
@@ -879,6 +882,48 @@ const dividedFessMotif: V4Composition = {
       const edge = (1 - bandFrac) / 2;
       const y1 = roundCoord(h * edge);
       const y2 = roundCoord(h * (1 - edge));
+      const bandH = roundCoord(y2 - y1);
+
+      if (colorCount === 2) {
+        if (twoColorFieldFess) {
+          const shapes: V4Shape[] = [
+            makeRectShape(0, 0, w, h, 'field'),
+            makeSpanRect(0, 0, w, y1, 'motif'),
+            makeSpanRect(0, y2, w, h, 'motif'),
+          ];
+          if (arrangement === 'rhythm-3') {
+            shapes.push(...placeRhythmThreeInRect(motifId, 0, y1, w, bandH, 'motif'));
+          } else {
+            shapes.push(makeFittedMotif(motifId, w * 0.5, h * 0.5, w * 0.64, bandH * 0.72, 'motif'));
+          }
+          return makeLayout(
+            this.id,
+            this.family,
+            size,
+            shapes,
+            [['field', 'motif']],
+            [['motif', 'field']],
+          );
+        }
+        const shapes: V4Shape[] = [
+          makeRectShape(0, 0, w, h, 'field'),
+          makeSpanRect(0, y1, w, y2, 'secondary'),
+        ];
+        if (arrangement === 'rhythm-3') {
+          shapes.push(...placeRhythmThreeInRect(motifId, 0, y1, w, bandH, 'field'));
+        } else {
+          shapes.push(makeFittedMotif(motifId, w * 0.5, h * 0.5, w * 0.64, bandH * 0.72, 'field'));
+        }
+        return makeLayout(
+          this.id,
+          this.family,
+          size,
+          shapes,
+          [['field', 'secondary']],
+          [['field', 'secondary']],
+        );
+      }
+
       const shapes: V4Shape[] = [makeRectShape(0, 0, w, h, 'field')];
       const neighbors: V4ColorPair[] = [];
 
@@ -906,7 +951,6 @@ const dividedFessMotif: V4Composition = {
       }
 
       shapes.push(makeSpanRect(0, y1, w, y2, 'secondary'));
-      const bandH = roundCoord(y2 - y1);
       if (arrangement === 'rhythm-3') {
         shapes.push(...placeRhythmThreeInRect(motifId, 0, y1, w, bandH, 'motif'));
       } else {
@@ -915,6 +959,142 @@ const dividedFessMotif: V4Composition = {
       neighbors.push(['secondary', 'motif']);
 
       return makeLayout(this.id, this.family, size, shapes, neighbors, [['motif', 'secondary']]);
+    };
+  },
+};
+
+const dividedSplitMotif: V4Composition = {
+  id: 'divided-split-motif',
+  family: 'divided',
+  colorCounts: [2, 3, 4, 5],
+  sample(colorCount, rng) {
+    assertSupportedColorCount(this.id, colorCount, this.colorCounts);
+    const splitMode = rng.pick(['horizontal', 'vertical', 'quartered'] as const);
+    const arrangement = splitMode === 'quartered' ? 'single' : rng.pick(['single', 'rhythm-3'] as const);
+    const splitFrac = rng.pick([0.52, 0.6] as const);
+    const motifId =
+      arrangement === 'rhythm-3'
+        ? pickMotif('small', rng)
+        : pickMotifFromSlots(
+            splitMode === 'vertical' ? ['tall', 'center'] : splitMode === 'horizontal' ? ['wide', 'center'] : ['center', 'small'],
+            rng,
+          ).id;
+    const hasAccentSplit = colorCount === 5 || (colorCount === 4 && rng.chance(0.5));
+    const hasTrim = colorCount === 5 || (colorCount === 4 && !hasAccentSplit);
+
+    return (size) => {
+      assertValidSize(size);
+      const { width: w, height: h } = size;
+      const minDim = Math.min(w, h);
+      const shapes: V4Shape[] = [makeRectShape(0, 0, w, h, 'field')];
+      const neighbors: V4ColorPair[] = [];
+      const secondRole: V4ColorRole = colorCount === 2 ? 'motif' : 'secondary';
+      const motifRole: V4ColorRole = 'motif';
+
+      if (splitMode === 'horizontal') {
+        const ySplit = roundCoord(h * splitFrac);
+        const trimHalf = hasTrim ? roundCoord(Math.max(2, minDim * 0.035)) : 0;
+        const trimTop = roundCoord(ySplit - trimHalf);
+        const trimBot = roundCoord(ySplit + trimHalf);
+
+        if (hasAccentSplit) {
+          const midX = roundCoord(w * 0.5);
+          shapes.push(
+            makeSpanRect(0, trimBot, midX, h, secondRole),
+            makeSpanRect(midX, trimBot, w, h, 'accent'),
+          );
+          neighbors.push([secondRole, 'accent']);
+        } else {
+          shapes.push(makeSpanRect(0, trimBot, w, h, secondRole));
+        }
+
+        if (hasTrim) {
+          shapes.push(makeSpanRect(0, trimTop, w, trimBot, 'trim'));
+          neighbors.push(['field', 'trim'], [secondRole, 'trim']);
+          if (hasAccentSplit) neighbors.push(['accent', 'trim']);
+        } else {
+          neighbors.push(['field', secondRole]);
+          if (hasAccentSplit) neighbors.push(['field', 'accent']);
+        }
+
+        const clearH = trimTop;
+        if (arrangement === 'rhythm-3') {
+          shapes.push(...placeRhythmThreeInRect(motifId, 0, 0, w, clearH, motifRole));
+        } else {
+          shapes.push(
+            makeFittedMotif(motifId, w * 0.5, clearH * 0.5, w * 0.62, clearH * 0.72, motifRole),
+          );
+        }
+        neighbors.push(['field', motifRole]);
+        return makeLayout(this.id, this.family, size, shapes, neighbors, [[motifRole, 'field']]);
+      }
+
+      if (splitMode === 'vertical') {
+        const xSplit = roundCoord(w * splitFrac);
+        const trimHalf = hasTrim ? roundCoord(Math.max(2, minDim * 0.035)) : 0;
+        const trimLeft = roundCoord(xSplit - trimHalf);
+        const trimRight = roundCoord(xSplit + trimHalf);
+
+        if (hasAccentSplit) {
+          const midY = roundCoord(h * 0.5);
+          shapes.push(
+            makeSpanRect(trimRight, 0, w, midY, secondRole),
+            makeSpanRect(trimRight, midY, w, h, 'accent'),
+          );
+          neighbors.push([secondRole, 'accent']);
+        } else {
+          shapes.push(makeSpanRect(trimRight, 0, w, h, secondRole));
+        }
+
+        if (hasTrim) {
+          shapes.push(makeSpanRect(trimLeft, 0, trimRight, h, 'trim'));
+          neighbors.push(['field', 'trim'], [secondRole, 'trim']);
+          if (hasAccentSplit) neighbors.push(['accent', 'trim']);
+        } else {
+          neighbors.push(['field', secondRole]);
+          if (hasAccentSplit) neighbors.push(['field', 'accent']);
+        }
+
+        const clearW = trimLeft;
+        if (arrangement === 'rhythm-3') {
+          shapes.push(...placeRhythmThreeInRect(motifId, 0, 0, clearW, h, motifRole));
+        } else {
+          shapes.push(
+            makeFittedMotif(motifId, clearW * 0.5, h * 0.5, clearW * 0.68, h * 0.68, motifRole),
+          );
+        }
+        neighbors.push(['field', motifRole]);
+        return makeLayout(this.id, this.family, size, shapes, neighbors, [[motifRole, 'field']]);
+      }
+
+      // Quartered split with focal emblem in top-hoist 'field' quarter.
+      const sx = roundCoord(w * 0.5);
+      const sy = roundCoord(h * 0.5);
+      const halfT = hasTrim ? roundCoord(Math.max(2, minDim * 0.035)) : 0;
+      const q2Role: V4ColorRole = hasAccentSplit ? 'accent' : secondRole;
+
+      shapes.push(
+        makeSpanRect(sx, 0, w, sy, secondRole),
+        makeSpanRect(0, sy, sx, h, q2Role),
+      );
+
+      if (hasTrim) {
+        shapes.push(
+          makeSpanRect(sx - halfT, 0, sx + halfT, h, 'trim'),
+          makeSpanRect(0, sy - halfT, w, sy + halfT, 'trim'),
+        );
+        neighbors.push(['field', 'trim'], [secondRole, 'trim']);
+        if (hasAccentSplit) neighbors.push(['accent', 'trim']);
+      } else {
+        neighbors.push(['field', secondRole]);
+        if (hasAccentSplit) neighbors.push(['field', 'accent']);
+      }
+
+      const qw = sx - halfT;
+      const qh = sy - halfT;
+      shapes.push(makeFittedMotif(motifId, qw * 0.5, qh * 0.5, qw * 0.64, qh * 0.64, motifRole));
+      neighbors.push(['field', motifRole]);
+      return makeLayout(this.id, this.family, size, shapes, neighbors, [[motifRole, 'field']]);
     };
   },
 };
@@ -929,7 +1109,8 @@ const wedgeDividedPlain: V4Composition = {
   colorCounts: [2, 3, 4],
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
-    const depthFrac = rng.pick([0.33, 0.46, 0.58] as const);
+    const depthFrac = rng.pick([0.28, 0.38, 0.48, 0.6] as const);
+    const fromFly = colorCount === 2 && rng.chance(0.35);
     const flyMode = rng.pick(['bicolor', 'tricolor-band'] as const);
     const trimFrac = rng.pick([0.07, 0.11] as const);
 
@@ -940,16 +1121,20 @@ const wedgeDividedPlain: V4Composition = {
       const cy = roundCoord(h * 0.5);
 
       if (colorCount === 2) {
-        const shapes: V4Shape[] = [
-          makeRectShape(0, 0, w, h, 'field'),
-          makePolygonShape(
-            [
+        const triPoints: readonly Point[] = fromFly
+          ? [
+              [roundCoord(w), 0],
+              [roundCoord(w - apexX), cy],
+              [roundCoord(w), roundCoord(h)],
+            ]
+          : [
               [0, 0],
               [apexX, cy],
               [0, roundCoord(h)],
-            ],
-            'secondary',
-          ),
+            ];
+        const shapes: V4Shape[] = [
+          makeRectShape(0, 0, w, h, 'field'),
+          makePolygonShape(triPoints, 'secondary'),
         ];
         return makeLayout(
           this.id,
@@ -1108,7 +1293,7 @@ const wedgePallPlain: V4Composition = {
 const wedgeHoistMotif: V4Composition = {
   id: 'wedge-hoist-motif',
   family: 'wedge',
-  colorCounts: [3, 4, 5],
+  colorCounts: [2, 3, 4, 5],
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
     const depthFrac = rng.pick([0.38, 0.48, 0.58] as const);
@@ -1123,6 +1308,30 @@ const wedgeHoistMotif: V4Composition = {
       const apexX = roundCoord(w * depthFrac);
       const cy = roundCoord(h * 0.5);
       const shapes: V4Shape[] = [makeRectShape(0, 0, w, h, 'field')];
+
+      if (colorCount === 2) {
+        shapes.push(
+          makePolygonShape(
+            [
+              [0, 0],
+              [apexX, cy],
+              [0, roundCoord(h)],
+            ],
+            'secondary',
+          ),
+        );
+        const bounds = computeHoistTriangleMotifBounds(apexX, h);
+        shapes.push(makeFittedMotif(motifId, bounds.cx, bounds.cy, bounds.maxW, bounds.maxH, 'field'));
+        return makeLayout(
+          this.id,
+          this.family,
+          size,
+          shapes,
+          [['field', 'secondary']],
+          [['field', 'secondary']],
+        );
+      }
+
       const neighbors: V4ColorPair[] = [];
 
       if (hasAccentFly) {
@@ -1179,7 +1388,7 @@ const wedgeHoistMotif: V4Composition = {
 const wedgeFlyMotif: V4Composition = {
   id: 'wedge-fly-motif',
   family: 'wedge',
-  colorCounts: [3, 4, 5],
+  colorCounts: [2, 3, 4, 5],
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
     const depthFrac = rng.pick([0.26, 0.34] as const);
@@ -1193,6 +1402,31 @@ const wedgeFlyMotif: V4Composition = {
       const apexX = roundCoord(w * depthFrac);
       const cy = roundCoord(h * 0.5);
       const shapes: V4Shape[] = [makeRectShape(0, 0, w, h, 'field')];
+
+      if (colorCount === 2) {
+        shapes.push(
+          makePolygonShape(
+            [
+              [0, 0],
+              [apexX, cy],
+              [0, roundCoord(h)],
+            ],
+            'motif',
+          ),
+        );
+        const flyW = w - apexX;
+        const cx = apexX + flyW * 0.52;
+        shapes.push(makeFittedMotif(motifId, cx, cy, flyW * 0.66, h * 0.66, 'motif'));
+        return makeLayout(
+          this.id,
+          this.family,
+          size,
+          shapes,
+          [['field', 'motif']],
+          [['motif', 'field']],
+        );
+      }
+
       const neighbors: V4ColorPair[] = [];
 
       let borderH = 0;
@@ -1263,9 +1497,9 @@ const crossOffsetPlain: V4Composition = {
   colorCounts: [2, 3, 4],
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
-    const crossXFrac = rng.pick([0.3, 0.38, 0.5] as const);
+    const crossXFrac = rng.pick([0.28, 0.38, 0.5, 0.62] as const);
     const crossYFrac = rng.pick([0.38, 0.5, 0.62] as const);
-    const armFrac = rng.pick([0.14, 0.2, 0.25] as const);
+    const armFrac = rng.pick([0.13, 0.18, 0.24] as const);
     const quartered = colorCount === 4 || (colorCount === 3 && rng.chance(0.45));
     const hasTrim = colorCount === 4 || (colorCount === 3 && !quartered);
 
@@ -1322,8 +1556,8 @@ const crossBarOffsetPlain: V4Composition = {
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
     const vertical = rng.chance(0.55);
-    const posFrac = rng.pick([0.25, 0.35, 0.65] as const);
-    const barFrac = rng.pick([0.16, 0.24] as const);
+    const posFrac = rng.pick([0.24, 0.36, 0.5, 0.64] as const);
+    const barFrac = rng.pick([0.14, 0.2, 0.26] as const);
 
     return (size) => {
       assertValidSize(size);
@@ -1380,7 +1614,7 @@ const crossBarOffsetPlain: V4Composition = {
 const crossHubMotif: V4Composition = {
   id: 'cross-hub-motif',
   family: 'cross',
-  colorCounts: [3, 4, 5],
+  colorCounts: [2, 3, 4, 5],
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
     const nordic = rng.chance(0.5);
@@ -1399,6 +1633,24 @@ const crossHubMotif: V4Composition = {
       const armT = roundCoord(minDim * armFrac);
       const hubR = roundCoord(Math.min(armT * 0.96, cx * 0.72, (w - cx) * 0.72, cy * 0.72));
       const shapes: V4Shape[] = [makeRectShape(0, 0, w, h, 'field')];
+
+      if (colorCount === 2) {
+        shapes.push(
+          makeSpanRect(cx - armT * 0.5, 0, cx + armT * 0.5, h, 'secondary'),
+          makeSpanRect(0, cy - armT * 0.5, w, cy + armT * 0.5, 'secondary'),
+          makeCircleShape(cx, cy, hubR, 'secondary'),
+          makeFittedMotif(motifId, cx, cy, hubR * 1.16, hubR * 1.16, 'field'),
+        );
+        return makeLayout(
+          this.id,
+          this.family,
+          size,
+          shapes,
+          [['field', 'secondary']],
+          [['field', 'secondary']],
+        );
+      }
+
       const neighbors: V4ColorPair[] = [];
 
       if (hasAccentQuarters) {
@@ -1438,7 +1690,7 @@ const crossHubMotif: V4Composition = {
 const crossCantonMotif: V4Composition = {
   id: 'cross-canton-motif',
   family: 'cross',
-  colorCounts: [3, 4, 5],
+  colorCounts: [2, 3, 4, 5],
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
     const crossXFrac = rng.pick([0.38, 0.46] as const);
@@ -1458,6 +1710,26 @@ const crossCantonMotif: V4Composition = {
       const clearT = armT + 2 * trimT;
 
       const shapes: V4Shape[] = [makeRectShape(0, 0, w, h, 'field')];
+      if (colorCount === 2) {
+        shapes.push(
+          makeSpanRect(cx - armT * 0.5, 0, cx + armT * 0.5, h, 'motif'),
+          makeSpanRect(0, cy - armT * 0.5, w, cy + armT * 0.5, 'motif'),
+        );
+        const qxMax = cx - armT * 0.5;
+        const qyMax = cy - armT * 0.5;
+        shapes.push(
+          makeFittedMotif(motifId, qxMax * 0.5, qyMax * 0.5, qxMax * 0.68, qyMax * 0.68, 'motif'),
+        );
+        return makeLayout(
+          this.id,
+          this.family,
+          size,
+          shapes,
+          [['field', 'motif']],
+          [['motif', 'field']],
+        );
+      }
+
       const neighbors: V4ColorPair[] = [];
 
       if (hasAccent) {
@@ -1504,7 +1776,7 @@ const diagonalSplitTrim: V4Composition = {
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
     const rising = rng.chance(0.5);
-    const shiftFrac = rng.pick([0, 0.14, -0.14] as const);
+    const shiftFrac = rng.pick([0, 0.12, -0.12, 0.22] as const);
     const trimFrac = rng.pick([0.05, 0.085] as const);
 
     return (size) => {
@@ -1586,7 +1858,7 @@ const diagonalBendPlain: V4Composition = {
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
     const rising = rng.chance(0.5);
-    const halfFrac = rng.pick([0.12, 0.17, 0.22] as const);
+    const halfFrac = rng.pick([0.1, 0.15, 0.2, 0.24] as const);
     const splitField = colorCount === 4 || (colorCount === 3 && rng.chance(0.45));
     const hasTrim = colorCount === 4 || (colorCount === 3 && !splitField);
 
@@ -1632,7 +1904,7 @@ const diagonalBendPlain: V4Composition = {
 const diagonalBendMotif: V4Composition = {
   id: 'diagonal-bend-motif',
   family: 'diagonal',
-  colorCounts: [3, 4, 5],
+  colorCounts: [2, 3, 4, 5],
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
     const rising = rng.chance(0.5);
@@ -1649,6 +1921,7 @@ const diagonalBendMotif: V4Composition = {
       const pA: Point = rising ? [0, h] : [0, 0];
       const pB: Point = rising ? [w, 0] : [w, h];
       const ht = Math.min(minDim * 0.17, (w * h * 0.34) / len);
+      const motifRole: V4ColorRole = colorCount === 2 ? 'field' : 'motif';
 
       const shapes: V4Shape[] = [makeRectShape(0, 0, w, h, 'field')];
       const neighbors: V4ColorPair[] = [];
@@ -1678,11 +1951,11 @@ const diagonalBendMotif: V4Composition = {
       for (const t of positions) {
         const mx = t * w;
         const my = rising ? (1 - t) * h : t * h;
-        shapes.push(makeFittedMotif(motifId, mx, my, side, side, 'motif'));
+        shapes.push(makeFittedMotif(motifId, mx, my, side, side, motifRole));
       }
-      neighbors.push(['secondary', 'motif']);
+      neighbors.push(['secondary', motifRole]);
 
-      return makeLayout(this.id, this.family, size, shapes, neighbors, [['motif', 'secondary']]);
+      return makeLayout(this.id, this.family, size, shapes, neighbors, [[motifRole, 'secondary']]);
     };
   },
 };
@@ -1690,7 +1963,7 @@ const diagonalBendMotif: V4Composition = {
 const diagonalCornerMotif: V4Composition = {
   id: 'diagonal-corner-motif',
   family: 'diagonal',
-  colorCounts: [3, 4, 5],
+  colorCounts: [2, 3, 4, 5],
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
     const rising = rng.chance(0.5);
@@ -1704,10 +1977,11 @@ const diagonalCornerMotif: V4Composition = {
       const minDim = Math.min(w, h);
       const pA: Point = rising ? [0, h] : [0, 0];
       const pB: Point = rising ? [w, 0] : [w, h];
+      const halfRole: V4ColorRole = colorCount === 2 ? 'motif' : 'secondary';
 
       const shapes: V4Shape[] = [
         makeRectShape(0, 0, w, h, 'field'),
-        makeClippedHalfPlane(pA[0], pA[1], pB[0], pB[1], rising, w, h, 'secondary'),
+        makeClippedHalfPlane(pA[0], pA[1], pB[0], pB[1], rising, w, h, halfRole),
       ];
       const neighbors: V4ColorPair[] = [];
 
@@ -1715,9 +1989,9 @@ const diagonalCornerMotif: V4Composition = {
       if (hasTrim) {
         bandHalfT = Math.max(3, minDim * 0.045);
         shapes.push(makeClippedBand(pA[0], pA[1], pB[0], pB[1], bandHalfT, w, h, 'trim'));
-        neighbors.push(['field', 'trim'], ['secondary', 'trim']);
+        neighbors.push(['field', 'trim'], [halfRole, 'trim']);
       } else {
-        neighbors.push(['field', 'secondary']);
+        neighbors.push(['field', halfRole]);
       }
 
       let edgePad = 0;
@@ -1727,7 +2001,7 @@ const diagonalCornerMotif: V4Composition = {
           makeSpanRect(0, 0, w, edgePad, 'accent'),
           makeSpanRect(0, h - edgePad, w, h, 'accent'),
         );
-        neighbors.push(['field', 'accent'], ['secondary', 'accent']);
+        neighbors.push(['field', 'accent'], [halfRole, 'accent']);
         if (hasTrim) neighbors.push(['trim', 'accent']);
       }
 
@@ -1758,7 +2032,7 @@ const saltirePlain: V4Composition = {
   colorCounts: [2, 3, 4],
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
-    const halfFrac = rng.pick([0.1, 0.145] as const);
+    const halfFrac = rng.pick([0.085, 0.12, 0.16, 0.2] as const);
     const hasSideTriangles = colorCount === 4 || (colorCount === 3 && rng.chance(0.5));
     const hasTrim = colorCount === 4 || (colorCount === 3 && !hasSideTriangles);
 
@@ -1829,7 +2103,7 @@ const saltirePlain: V4Composition = {
 const saltireMedallionMotif: V4Composition = {
   id: 'saltire-medallion-motif',
   family: 'saltire',
-  colorCounts: [3, 4, 5],
+  colorCounts: [2, 3, 4, 5],
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
     const htFrac = rng.pick([0.095, 0.125] as const);
@@ -1847,6 +2121,7 @@ const saltireMedallionMotif: V4Composition = {
       const cy = roundCoord(h * 0.5);
       const ht = Math.min(minDim * htFrac, (w * h * 0.24) / len);
       const radius = roundCoord(minDim * radiusFrac);
+      const motifRole: V4ColorRole = colorCount === 2 ? 'field' : 'motif';
 
       const shapes: V4Shape[] = [makeRectShape(0, 0, w, h, 'field')];
       const neighbors: V4ColorPair[] = [];
@@ -1894,10 +2169,10 @@ const saltireMedallionMotif: V4Composition = {
 
       shapes.push(makeCircleShape(cx, cy, radius, 'secondary'));
       const maxSide = radius * 1.18;
-      shapes.push(makeFittedMotif(motifId, cx, cy, maxSide, maxSide, 'motif'));
-      neighbors.push(['secondary', 'motif']);
+      shapes.push(makeFittedMotif(motifId, cx, cy, maxSide, maxSide, motifRole));
+      neighbors.push(['secondary', motifRole]);
 
-      return makeLayout(this.id, this.family, size, shapes, neighbors, [['motif', 'secondary']]);
+      return makeLayout(this.id, this.family, size, shapes, neighbors, [[motifRole, 'secondary']]);
     };
   },
 };
@@ -1905,7 +2180,7 @@ const saltireMedallionMotif: V4Composition = {
 const saltireLozengeMotif: V4Composition = {
   id: 'saltire-lozenge-motif',
   family: 'saltire',
-  colorCounts: [3, 4, 5],
+  colorCounts: [2, 3, 4, 5],
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
     const motifId = pickMotifFromSlots(['center', 'small'], rng).id;
@@ -1920,6 +2195,7 @@ const saltireLozengeMotif: V4Composition = {
       const cx = roundCoord(w * 0.5);
       const cy = roundCoord(h * 0.5);
       const ht = Math.min(minDim * 0.095, (w * h * 0.22) / len);
+      const motifRole: V4ColorRole = colorCount === 2 ? 'field' : 'motif';
 
       const shapes: V4Shape[] = [makeRectShape(0, 0, w, h, 'field')];
       const neighbors: V4ColorPair[] = [];
@@ -1991,10 +2267,10 @@ const saltireLozengeMotif: V4Composition = {
       );
 
       const maxSide = ((2 * dx * dy) / (dx + dy)) * 0.8;
-      shapes.push(makeFittedMotif(motifId, cx, cy, maxSide, maxSide, 'motif'));
-      neighbors.push(['secondary', 'motif']);
+      shapes.push(makeFittedMotif(motifId, cx, cy, maxSide, maxSide, motifRole));
+      neighbors.push(['secondary', motifRole]);
 
-      return makeLayout(this.id, this.family, size, shapes, neighbors, [['motif', 'secondary']]);
+      return makeLayout(this.id, this.family, size, shapes, neighbors, [[motifRole, 'secondary']]);
     };
   },
 };
@@ -2009,10 +2285,10 @@ const cantonPlain: V4Composition = {
   colorCounts: [2, 3, 4],
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
-    const baseW = rng.pick([0.38, 0.48] as const);
-    const baseH = rng.pick([0.48, 0.58] as const);
+    const baseW = rng.pick([0.34, 0.42, 0.5] as const);
+    const baseH = rng.pick([0.42, 0.52, 0.6] as const);
     const stripeCount = rng.pick([2, 3, 5] as const);
-    const innerCross = colorCount === 2 && rng.chance(0.5);
+    const twoColorFeature = rng.pick(['plain', 'inner-cross', 'bottom-band'] as const);
 
     return (size) => {
       assertValidSize(size);
@@ -2045,7 +2321,7 @@ const cantonPlain: V4Composition = {
       }
 
       shapes.push(makeSpanRect(0, 0, cw, ch, 'secondary'));
-      if (innerCross) {
+      if (colorCount === 2 && twoColorFeature === 'inner-cross') {
         const arm = roundCoord(Math.min(cw, ch) * 0.22);
         const cx = roundCoord(cw * 0.5);
         const cy = roundCoord(ch * 0.5);
@@ -2054,6 +2330,9 @@ const cantonPlain: V4Composition = {
           makeSpanRect(cx - arm * 0.5, pad, cx + arm * 0.5, ch - pad, 'field'),
           makeSpanRect(pad, cy - arm * 0.5, cw - pad, cy + arm * 0.5, 'field'),
         );
+      } else if (colorCount === 2 && twoColorFeature === 'bottom-band') {
+        const bandY = roundCoord(ch + (h - ch) * 0.45);
+        shapes.push(makeSpanRect(0, bandY, w, h, 'secondary'));
       }
 
       neighbors.push(['field', 'secondary']);
@@ -2066,7 +2345,7 @@ const cantonPlain: V4Composition = {
 const cantonEmblemMotif: V4Composition = {
   id: 'canton-emblem-motif',
   family: 'canton',
-  colorCounts: [3, 4, 5],
+  colorCounts: [2, 3, 4, 5],
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
     const baseW = rng.pick([0.4, 0.48] as const);
@@ -2079,6 +2358,7 @@ const cantonEmblemMotif: V4Composition = {
       assertValidSize(size);
       const { width: w, height: h } = size;
       const { cw, ch } = computeAdaptiveCanton(w, h, baseW, baseH);
+      const motifRole: V4ColorRole = colorCount === 2 ? 'field' : 'motif';
       const shapes: V4Shape[] = [makeRectShape(0, 0, w, h, 'field')];
       const neighbors: V4ColorPair[] = [];
 
@@ -2105,11 +2385,11 @@ const cantonEmblemMotif: V4Composition = {
       }
 
       shapes.push(
-        makeFittedMotif(motifId, cw * 0.5, ch * 0.5, cw * 0.66, ch * 0.66, 'motif'),
+        makeFittedMotif(motifId, cw * 0.5, ch * 0.5, cw * 0.66, ch * 0.66, motifRole),
       );
-      neighbors.push(['secondary', 'motif']);
+      neighbors.push(['secondary', motifRole]);
 
-      return makeLayout(this.id, this.family, size, shapes, neighbors, [['motif', 'secondary']]);
+      return makeLayout(this.id, this.family, size, shapes, neighbors, [[motifRole, 'secondary']]);
     };
   },
 };
@@ -2117,7 +2397,7 @@ const cantonEmblemMotif: V4Composition = {
 const cantonRhythmMotif: V4Composition = {
   id: 'canton-rhythm-motif',
   family: 'canton',
-  colorCounts: [3, 4, 5],
+  colorCounts: [2, 3, 4, 5],
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
     const layoutMode = rng.pick(['grid-2x2', 'row-3'] as const);
@@ -2129,6 +2409,7 @@ const cantonRhythmMotif: V4Composition = {
       assertValidSize(size);
       const { width: w, height: h } = size;
       const { cw, ch } = computeAdaptiveCanton(w, h, 0.45, 0.56);
+      const motifRole: V4ColorRole = colorCount === 2 ? 'field' : 'motif';
       const shapes: V4Shape[] = [makeRectShape(0, 0, w, h, 'field')];
       const neighbors: V4ColorPair[] = [];
 
@@ -2169,17 +2450,17 @@ const cantonRhythmMotif: V4Composition = {
                 padY + (r + 0.5) * cellH,
                 maxW,
                 maxH,
-                'motif',
+                motifRole,
               ),
             );
           }
         }
       } else {
-        shapes.push(...placeRhythmThreeInRect(motifId, 0, 0, cw, ch, 'motif'));
+        shapes.push(...placeRhythmThreeInRect(motifId, 0, 0, cw, ch, motifRole));
       }
-      neighbors.push(['secondary', 'motif']);
+      neighbors.push(['secondary', motifRole]);
 
-      return makeLayout(this.id, this.family, size, shapes, neighbors, [['motif', 'secondary']]);
+      return makeLayout(this.id, this.family, size, shapes, neighbors, [[motifRole, 'secondary']]);
     };
   },
 };
@@ -2187,7 +2468,7 @@ const cantonRhythmMotif: V4Composition = {
 const cantonFlyMotif: V4Composition = {
   id: 'canton-fly-motif',
   family: 'canton',
-  colorCounts: [3, 4, 5],
+  colorCounts: [2, 3, 4, 5],
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
     const motifId = pickMotifFromSlots(['wide', 'center'], rng).id;
@@ -2198,6 +2479,7 @@ const cantonFlyMotif: V4Composition = {
       assertValidSize(size);
       const { width: w, height: h } = size;
       const { cw, ch } = computeAdaptiveCanton(w, h, 0.36, 0.46);
+      const cantonRole: V4ColorRole = colorCount === 2 ? 'motif' : 'secondary';
       const shapes: V4Shape[] = [makeRectShape(0, 0, w, h, 'field')];
       const neighbors: V4ColorPair[] = [];
 
@@ -2215,12 +2497,12 @@ const cantonFlyMotif: V4Composition = {
         edgeH = roundCoord(Math.min(h - bottomStripeH, ch + trimT));
         shapes.push(
           makeSpanRect(0, 0, edgeW, edgeH, 'trim'),
-          makeSpanRect(0, 0, cw, ch, 'secondary'),
+          makeSpanRect(0, 0, cw, ch, cantonRole),
         );
-        neighbors.push(['field', 'trim'], ['trim', 'secondary']);
+        neighbors.push(['field', 'trim'], ['trim', cantonRole]);
       } else {
-        shapes.push(makeSpanRect(0, 0, cw, ch, 'secondary'));
-        neighbors.push(['field', 'secondary']);
+        shapes.push(makeSpanRect(0, 0, cw, ch, cantonRole));
+        neighbors.push(['field', cantonRole]);
       }
 
       // Place motif in whichever continuous 'field' region has larger clear area.
@@ -2271,8 +2553,8 @@ const borderedPlain: V4Composition = {
   colorCounts: [2, 3, 4],
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
-    const borderFrac = rng.pick([0.1, 0.14] as const);
-    const mode = rng.pick(['full-frame', 'top-bottom'] as const);
+    const borderFrac = rng.pick([0.085, 0.125, 0.165] as const);
+    const mode = rng.pick(['full-frame', 'top-bottom', 'hoist-fly'] as const);
     const splitInner = colorCount === 4 || (colorCount === 3 && rng.chance(0.45));
     const hasTrim = colorCount === 4 || (colorCount === 3 && !splitInner);
 
@@ -2281,21 +2563,23 @@ const borderedPlain: V4Composition = {
       const { width: w, height: h } = size;
       const minDim = Math.min(w, h);
       const t = roundCoord(Math.min(minDim * borderFrac, w * 0.2, h * 0.2));
-      const x0 = mode === 'full-frame' ? t : 0;
-      const x1 = mode === 'full-frame' ? roundCoord(w - t) : roundCoord(w);
-      const y0 = t;
-      const y1 = roundCoord(h - t);
+      const x0 = mode === 'top-bottom' ? 0 : t;
+      const x1 = mode === 'top-bottom' ? roundCoord(w) : roundCoord(w - t);
+      const y0 = mode === 'hoist-fly' ? 0 : t;
+      const y1 = mode === 'hoist-fly' ? roundCoord(h) : roundCoord(h - t);
 
       const shapes: V4Shape[] = [makeRectShape(0, 0, w, h, 'field')];
       const neighbors: V4ColorPair[] = [];
 
       if (hasTrim) {
-        const trimT = roundCoord(Math.max(3, t * 0.28));
+        const trimT = roundCoord(
+          Math.max(4.6, t * 0.32, mode === 'hoist-fly' ? w * 0.016 : h * 0.012),
+        );
         shapes.push(makeSpanRect(x0, y0, x1, y1, 'trim'));
-        const ix0 = mode === 'full-frame' ? roundCoord(x0 + trimT) : 0;
-        const ix1 = mode === 'full-frame' ? roundCoord(x1 - trimT) : roundCoord(w);
-        const iy0 = roundCoord(y0 + trimT);
-        const iy1 = roundCoord(y1 - trimT);
+        const ix0 = mode === 'top-bottom' ? 0 : roundCoord(x0 + trimT);
+        const ix1 = mode === 'top-bottom' ? roundCoord(w) : roundCoord(x1 - trimT);
+        const iy0 = mode === 'hoist-fly' ? 0 : roundCoord(y0 + trimT);
+        const iy1 = mode === 'hoist-fly' ? roundCoord(h) : roundCoord(y1 - trimT);
         shapes.push(makeSpanRect(ix0, iy0, ix1, iy1, 'secondary'));
         if (splitInner) {
           const midY = roundCoord((iy0 + iy1) * 0.5);
@@ -2321,7 +2605,7 @@ const borderedPlain: V4Composition = {
 const borderedCenterMotif: V4Composition = {
   id: 'bordered-center-motif',
   family: 'bordered',
-  colorCounts: [3, 4, 5],
+  colorCounts: [2, 3, 4, 5],
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
     const borderFrac = rng.pick([0.1, 0.14] as const);
@@ -2334,6 +2618,7 @@ const borderedCenterMotif: V4Composition = {
       const { width: w, height: h } = size;
       const minDim = Math.min(w, h);
       const t = roundCoord(Math.min(minDim * borderFrac, w * 0.18, h * 0.18));
+      const motifRole: V4ColorRole = colorCount === 2 ? 'field' : 'motif';
       const shapes: V4Shape[] = [makeRectShape(0, 0, w, h, 'field')];
       const neighbors: V4ColorPair[] = [];
 
@@ -2367,11 +2652,11 @@ const borderedCenterMotif: V4Composition = {
       const iw = ix1 - ix0;
       const ih = iy1 - iy0;
       shapes.push(
-        makeFittedMotif(motifId, ix0 + iw * 0.5, iy0 + ih * 0.5, iw * 0.64, ih * 0.64, 'motif'),
+        makeFittedMotif(motifId, ix0 + iw * 0.5, iy0 + ih * 0.5, iw * 0.64, ih * 0.64, motifRole),
       );
-      neighbors.push(['secondary', 'motif']);
+      neighbors.push(['secondary', motifRole]);
 
-      return makeLayout(this.id, this.family, size, shapes, neighbors, [['motif', 'secondary']]);
+      return makeLayout(this.id, this.family, size, shapes, neighbors, [[motifRole, 'secondary']]);
     };
   },
 };
@@ -2379,7 +2664,7 @@ const borderedCenterMotif: V4Composition = {
 const borderedRowMotif: V4Composition = {
   id: 'bordered-row-motif',
   family: 'bordered',
-  colorCounts: [3, 4, 5],
+  colorCounts: [2, 3, 4, 5],
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
     const borderFrac = rng.pick([0.13, 0.18] as const);
@@ -2393,6 +2678,7 @@ const borderedRowMotif: V4Composition = {
       const portrait = w < h * 0.7;
       const minDim = Math.min(w, h);
       const t = roundCoord(minDim * borderFrac);
+      const motifRole: V4ColorRole = colorCount === 2 ? 'field' : 'motif';
       const shapes: V4Shape[] = [makeRectShape(0, 0, w, h, 'field')];
       const neighbors: V4ColorPair[] = [];
 
@@ -2449,10 +2735,10 @@ const borderedRowMotif: V4Composition = {
         neighbors.push(hasTrim ? ['accent', 'trim'] : ['accent', 'field']);
       }
 
-      shapes.push(...placeRhythmThreeInRect(motifId, bx, by, bw, bh, 'motif'));
-      neighbors.push(['secondary', 'motif']);
+      shapes.push(...placeRhythmThreeInRect(motifId, bx, by, bw, bh, motifRole));
+      neighbors.push(['secondary', motifRole]);
 
-      return makeLayout(this.id, this.family, size, shapes, neighbors, [['motif', 'secondary']]);
+      return makeLayout(this.id, this.family, size, shapes, neighbors, [[motifRole, 'secondary']]);
     };
   },
 };
@@ -2468,7 +2754,8 @@ const centerDiscPlain: V4Composition = {
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
     const shapeKind = rng.pick(['disc', 'lozenge'] as const);
-    const scaleFrac = rng.pick([0.27, 0.36] as const);
+    const scaleFrac = rng.pick([0.24, 0.31, 0.38] as const);
+    const cxFrac = colorCount === 2 ? rng.pick([0.42, 0.5, 0.5, 0.58] as const) : 0.5;
     const splitBg = colorCount === 4 || (colorCount === 3 && rng.chance(0.5));
     const hasTrim = colorCount === 4 || (colorCount === 3 && !splitBg);
 
@@ -2476,7 +2763,7 @@ const centerDiscPlain: V4Composition = {
       assertValidSize(size);
       const { width: w, height: h } = size;
       const minDim = Math.min(w, h);
-      const cx = roundCoord(w * 0.5);
+      const cx = roundCoord(w * cxFrac);
       const cy = roundCoord(h * 0.5);
       const shapes: V4Shape[] = [makeRectShape(0, 0, w, h, 'field')];
       const neighbors: V4ColorPair[] = [];
@@ -2554,8 +2841,9 @@ const centerSoloMotif: V4Composition = {
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
     const frameKind = rng.pick(['disc', 'lozenge'] as const);
+    const framed2Color = colorCount === 2 && rng.chance(0.45);
     const motifId =
-      colorCount === 2
+      colorCount === 2 && !framed2Color
         ? pickMotifFromSlots(['center', 'wide', 'tall'], rng).id
         : pickMotif('center', rng);
     const hasAccentSplit = colorCount === 5 || (colorCount === 4 && rng.chance(0.45));
@@ -2569,7 +2857,7 @@ const centerSoloMotif: V4Composition = {
       const cy = roundCoord(h * 0.5);
       const shapes: V4Shape[] = [makeRectShape(0, 0, w, h, 'field')];
 
-      if (colorCount === 2) {
+      if (colorCount === 2 && !framed2Color) {
         shapes.push(makeFittedMotif(motifId, cx, cy, w * 0.62, h * 0.62, 'motif'));
         return makeLayout(
           this.id,
@@ -2581,6 +2869,7 @@ const centerSoloMotif: V4Composition = {
         );
       }
 
+      const motifRole: V4ColorRole = colorCount === 2 ? 'field' : 'motif';
       const neighbors: V4ColorPair[] = [];
 
       if (hasAccentSplit) {
@@ -2639,9 +2928,9 @@ const centerSoloMotif: V4Composition = {
         maxMotifSide = ((2 * dx * dy) / (dx + dy)) * 0.8;
       }
 
-      shapes.push(makeFittedMotif(motifId, cx, cy, maxMotifSide, maxMotifSide, 'motif'));
-      neighbors.push(['secondary', 'motif']);
-      return makeLayout(this.id, this.family, size, shapes, neighbors, [['motif', 'secondary']]);
+      shapes.push(makeFittedMotif(motifId, cx, cy, maxMotifSide, maxMotifSide, motifRole));
+      neighbors.push(['secondary', motifRole]);
+      return makeLayout(this.id, this.family, size, shapes, neighbors, [[motifRole, 'secondary']]);
     };
   },
 };
@@ -2776,7 +3065,7 @@ const centerRhythmMotif: V4Composition = {
 const hoistPillarMotif: V4Composition = {
   id: 'hoist-pillar-motif',
   family: 'hoist-emblem',
-  colorCounts: [3, 4, 5],
+  colorCounts: [2, 3, 4, 5],
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
     const hoistFrac = rng.pick([0.3, 0.37, 0.44] as const);
@@ -2791,6 +3080,7 @@ const hoistPillarMotif: V4Composition = {
       assertValidSize(size);
       const { width: w, height: h } = size;
       const hoistW = roundCoord(w * hoistFrac);
+      const motifRole: V4ColorRole = colorCount === 2 ? 'field' : 'motif';
       const shapes: V4Shape[] = [
         makeRectShape(0, 0, w, h, 'field'),
         makeSpanRect(0, 0, hoistW, h, 'secondary'),
@@ -2815,15 +3105,15 @@ const hoistPillarMotif: V4Composition = {
       }
 
       if (rhythm) {
-        shapes.push(...placeRhythmThreeInRect(motifId, 0, 0, hoistW, h, 'motif'));
+        shapes.push(...placeRhythmThreeInRect(motifId, 0, 0, hoistW, h, motifRole));
       } else {
         shapes.push(
-          makeFittedMotif(motifId, hoistW * 0.5, h * 0.5, hoistW * 0.68, h * 0.68, 'motif'),
+          makeFittedMotif(motifId, hoistW * 0.5, h * 0.5, hoistW * 0.68, h * 0.68, motifRole),
         );
       }
-      neighbors.push(['secondary', 'motif']);
+      neighbors.push(['secondary', motifRole]);
 
-      return makeLayout(this.id, this.family, size, shapes, neighbors, [['motif', 'secondary']]);
+      return makeLayout(this.id, this.family, size, shapes, neighbors, [[motifRole, 'secondary']]);
     };
   },
 };
@@ -2831,7 +3121,7 @@ const hoistPillarMotif: V4Composition = {
 const hoistFlyMotif: V4Composition = {
   id: 'hoist-fly-motif',
   family: 'hoist-emblem',
-  colorCounts: [3, 4, 5],
+  colorCounts: [2, 3, 4, 5],
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
     const hoistFrac = rng.pick([0.22, 0.3] as const);
@@ -2843,9 +3133,10 @@ const hoistFlyMotif: V4Composition = {
       assertValidSize(size);
       const { width: w, height: h } = size;
       const hoistW = roundCoord(w * hoistFrac);
+      const pillarRole: V4ColorRole = colorCount === 2 ? 'motif' : 'secondary';
       const shapes: V4Shape[] = [
         makeRectShape(0, 0, w, h, 'field'),
-        makeSpanRect(0, 0, hoistW, h, 'secondary'),
+        makeSpanRect(0, 0, hoistW, h, pillarRole),
       ];
       const neighbors: V4ColorPair[] = [];
 
@@ -2854,9 +3145,9 @@ const hoistFlyMotif: V4Composition = {
         const trimW = roundCoord(Math.max(3, w * 0.04));
         flyStart = roundCoord(hoistW + trimW);
         shapes.push(makeSpanRect(hoistW, 0, flyStart, h, 'trim'));
-        neighbors.push(['secondary', 'trim'], ['field', 'trim']);
+        neighbors.push([pillarRole, 'trim'], ['field', 'trim']);
       } else {
-        neighbors.push(['field', 'secondary']);
+        neighbors.push(['field', pillarRole]);
       }
 
       let barH = 0;
@@ -2867,7 +3158,7 @@ const hoistFlyMotif: V4Composition = {
           makeSpanRect(flyStart, roundCoord(h - barH), w, h, 'accent'),
         );
         neighbors.push(['field', 'accent']);
-        neighbors.push(hasTrim ? ['accent', 'trim'] : ['accent', 'secondary']);
+        neighbors.push(hasTrim ? ['accent', 'trim'] : ['accent', pillarRole]);
       }
 
       const flyW = w - flyStart;
@@ -2896,8 +3187,9 @@ const hoistPaleMotif: V4Composition = {
   sample(colorCount, rng) {
     assertSupportedColorCount(this.id, colorCount, this.colorCounts);
     const paleFrac = rng.pick([0.44, 0.54] as const);
+    const usePale2 = colorCount === 2 && rng.chance(0.5);
     const motifId =
-      colorCount === 2
+      colorCount === 2 && !usePale2
         ? pickMotifFromSlots(['tall', 'center'], rng).id
         : pickMotifFromSlots(['center', 'tall'], rng).id;
     const hasAccentFly = colorCount === 5 || (colorCount === 4 && rng.chance(0.45));
@@ -2908,7 +3200,7 @@ const hoistPaleMotif: V4Composition = {
       const { width: w, height: h } = size;
       const shapes: V4Shape[] = [makeRectShape(0, 0, w, h, 'field')];
 
-      if (colorCount === 2) {
+      if (colorCount === 2 && !usePale2) {
         // Off-center hoist focal motif on solid field.
         shapes.push(makeFittedMotif(motifId, w * 0.34, h * 0.5, w * 0.42, h * 0.64, 'motif'));
         return makeLayout(
@@ -2921,6 +3213,7 @@ const hoistPaleMotif: V4Composition = {
         );
       }
 
+      const motifRole: V4ColorRole = colorCount === 2 ? 'field' : 'motif';
       const sideFrac = (1 - paleFrac) * 0.5;
       const x1 = roundCoord(w * sideFrac);
       const x2 = roundCoord(w * (1 - sideFrac));
@@ -2942,20 +3235,21 @@ const hoistPaleMotif: V4Composition = {
 
       shapes.push(makeSpanRect(x1, 0, x2, h, 'secondary'));
       const paleW = x2 - x1;
-      shapes.push(makeFittedMotif(motifId, w * 0.5, h * 0.5, paleW * 0.68, h * 0.68, 'motif'));
-      neighbors.push(['secondary', 'motif']);
+      shapes.push(makeFittedMotif(motifId, w * 0.5, h * 0.5, paleW * 0.68, h * 0.68, motifRole));
+      neighbors.push(['secondary', motifRole]);
 
-      return makeLayout(this.id, this.family, size, shapes, neighbors, [['motif', 'secondary']]);
+      return makeLayout(this.id, this.family, size, shapes, neighbors, [[motifRole, 'secondary']]);
     };
   },
 };
 
 export const V4_COMPOSITIONS: readonly V4Composition[] = [
-  // divided (4)
+  // divided (5)
   dividedHorizontal,
   dividedVertical,
   dividedQuartered,
   dividedFessMotif,
+  dividedSplitMotif,
   // wedge (4)
   wedgeDividedPlain,
   wedgePallPlain,
