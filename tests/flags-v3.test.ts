@@ -339,8 +339,11 @@ async function renderBatchFlagDirectly(
     const design = await generateFlag(seed, size);
     return renderFlagSvg(design, flagSymbols);
   }
-  const v3 = await generateFlagV3(seed, size);
-  return renderFlagSvg(v3.flag, flagSymbols);
+  if (seed.version === "v3") {
+    const v3 = await generateFlagV3(seed, size);
+    return renderFlagSvg(v3.flag, flagSymbols);
+  }
+  throw new Error(`Unsupported seed version in v3 batch test: ${seed.version}`);
 }
 
 /**
