@@ -2,86 +2,109 @@
 
 ## `@worker-1`
 
-- `src/App.tsx`
-- `src/App.css`
-- `src/app/FlagControls.tsx`
-- `src/app/useFlagBatch.ts`
-- `src/app/useFlagPreviews.ts`
-- `src/app/useFlagExport.ts`
-- `src/app/useFlagWorker.ts`
-- `src/app/raster.ts`
-- `src/app/gallery.css`
+- `src/flags/v4/palette.ts`
+- `tests/flags-v4-palette.test.ts`
 
 ```ts
-declare function App(): JSX.Element;
-declare function FlagControls(props: FlagControlsProps): JSX.Element;
+type V4ColorCount = 2 | 3 | 4 | 5;
+type V4ColorRole = 'field' | 'secondary' | 'motif' | 'accent' | 'trim';
+type V4ColorPair = readonly [V4ColorRole, V4ColorRole];
+type V4Palette = Readonly<Partial<Record<V4ColorRole, string>>>;
+type V4PaletteRequest = Readonly<{
+  roles: readonly V4ColorRole[];
+  neighbors: readonly V4ColorPair[];
+  focalPairs: readonly V4ColorPair[];
+}>;
+
+declare function createV4Palette(
+  request: V4PaletteRequest,
+  rng: Xoshiro128StarStar,
+): V4Palette;
 ```
 
-- App propojí ovládání, běh dávky, náhledy a galerii. Zachovej výchozí hodnoty, Apply/Enter, Generate, retry, živý region a stávající rozhraní galerie.
-- Styly galerie a PNG dialogu přesuň do `gallery.css`. Zachovej pořadí kaskády, mobilní rozložení, fokus a dotykové cíle.
-
-```ts
-declare function useFlagWorker(): {
-  describeLegacy(seed: number): Promise<LegacyLayout>;
-  applyEffects(pixels: Uint8ClampedArray, size: FlagSize, effects: FlagEffects): Promise<Uint8ClampedArray>;
-};
-declare function useFlagBatch(options: FlagBatchOptions): FlagBatchState;
-```
-
-- Worker spouštěj při prvním `v1` či efektu. Zachovej cache legacy layoutů, přenos vlastněných bufferů, ukončení workeru a odmítnutí čekajících požadavků při chybě.
-- Zachovej postupné doručování karet, zrušení běhu a ochranu před výsledky starého seedu, rozměrů nebo retry.
-
-```ts
-type FlagEffects = Readonly<{ fabric: boolean; filter: 'none' | 'grayscale' | 'invert' | 'vignette' }>;
-type EnqueueRaster = <T>(priority: 'high' | 'normal', task: () => Promise<T>) => Promise<T>;
-declare function createRasterLimiter(maxConcurrent: number): EnqueueRaster;
-declare function useFlagPreviews(options: FlagPreviewOptions): FlagPreviewState;
-declare function useFlagExport(options: FlagExportOptions): FlagExportActions;
-```
-
-- Sdílej jeden limit dvou rasterizací s prioritou exportu. Zachovej ploché SVG, náhledové rozlišení, cache rastru a původní rozměry všech PNG presetů.
-- Vlastník náhledu či exportu uvolní své objektové URL. Při změně vstupu nebo unmountu odfiltruj dokončené zastaralé úlohy včetně chyb a stažení.
+- Losuj vztahy mezi barvami v OKLCH. Střídej tmavé a světlé pole, klidnější příbuzné odstíny a výraznější kontrastní dvojice. Akcent a lem mají menší plochu. Výsledné odstíny převeď deterministicky do sRGB `#rrggbb` pro SVG i PNG. [W3C CSS Color 4](https://www.w3.org/TR/css-color-4/)
+- Po převodu ověř rozlišitelnost sousedních polí a ≥ 3:1 pro ohnisko nebo znak proti každému bezprostřednímu pozadí. Viditelné role mají různé barvy. Použij omezený počet pokusů a ověřenou náhradní paletu pro stejný počet rolí. [W3C Non-text Contrast](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html)
+- Testuj determinismus, kontrast po zaokrouhlení, všechny počty barev a funkčnost náhradní palety. Fixuj pravidla převodu a zaokrouhlení pro reprodukovatelné seedy.
 
 ## `@worker-2`
 
-- `src/flags/compositions.ts`
-- `src/flags/compositions/types.ts`
-- `src/flags/compositions/colors.ts`
-- `src/flags/compositions/geometry.ts`
-- `src/flags/compositions/divided.ts`
-- `src/flags/compositions/cross.ts`
-- `src/flags/compositions/saltire.ts`
-- `src/flags/compositions/canton.ts`
-- `src/flags/compositions/wedge.ts`
-- `src/flags/compositions/diagonal.ts`
-- `src/flags/compositions/bordered.ts`
-- `src/flags/compositions/center-emblem.ts`
-- `src/flags/compositions/hoist-emblem.ts`
-- `src/flags/generate.ts`
-- `src/flags/v2/colors.ts`
-- `src/flags/v2/geometry.ts`
-- `src/flags/generate-v3.ts`
-- `src/flags/batch.ts`
-- `src/flags/batch/diversity.ts`
+- `src/flags/v4/compositions.ts`
+- `tests/flags-v4-compositions.test.ts`
 
 ```ts
-type ResolveV3Colors = (
-  paletteIndex: number,
-  permOffset: number,
-  comp: CompositionDefinition,
-) => CompositionPalette;
-declare function resolveCompositionColors(
-  ...args: Parameters<ResolveV3Colors>
-): CompositionPalette;
-declare const V3_COMPOSITIONS: readonly CompositionDefinition[];
-declare function generateFlagV3(seed: V3Seed, size: FlagSize, resolveColors?: ResolveV3Colors): Promise<V3Design>;
+type V4Shape = {
+  [Kind in FlagLayer['kind']]: Omit<Extract<FlagLayer, { kind: Kind }>, 'fill'> & {
+    readonly role: V4ColorRole;
+  };
+}[FlagLayer['kind']];
+type V4Layout = Readonly<{
+  compositionId: string;
+  family: string;
+  size: FlagSize;
+  shapes: readonly V4Shape[];
+  palette: V4PaletteRequest;
+}>;
+type V4LayoutRecipe = (size: FlagSize) => V4Layout;
+type V4Composition = Readonly<{
+  id: string;
+  family: string;
+  colorCounts: readonly V4ColorCount[];
+  sample: (colorCount: V4ColorCount, rng: Xoshiro128StarStar) => V4LayoutRecipe;
+}>;
+
+declare const V4_COMPOSITIONS: readonly V4Composition[];
 ```
 
-- Rozděl typy, výběr barev, geometrické pomocné funkce a devět rodin. Zachovej veřejné exporty z `compositions.ts`, pořadí všech 26 kompozic, palet i permutací, zaokrouhlování a pořadí vrstev.
-- Volitelný synchronní resolver zpřístupní benchmarku tutéž generovací cestu. Produkční volání používají současný TS resolver a načítají se bez Wasm.
+- Definuj kompozice po rodinách a parametrizuj viditelné vlastnosti, např. hloubku klínu, šířku kříže, polohu pruhu nebo velikost pole. Připrav alespoň osm kompozic použitelných bez znaku napříč nejméně čtyřmi rodinami. Zahrň třeba dělené pole s klínem od žerdi, posunutý příčný pruh a diagonální dělení s lemem. Varianty musí být rozlišitelné v malém náhledu.
+- Jedno ohnisko, souvislé pozadí, omezený počet polí. Umísti znak podle volné plochy a sousedních barev. Využij existující katalog a sloty, přidej vybraná uspořádání jednoho znaku či rytmického opakování stejné siluety. Přizpůsob geometrii rozsahu 1:4 až 4:1 ze stejného receptu. Zaokrouhluj sdílené hrany společně a souvislé pole stav na celoplošné podkladové vrstvě.
+- Barvy se počítají z opravdu viditelných rolí. Testuj krytí plochy, čitelnost znaku při rasterizaci na 32 px v jeho slotu, viditelné rozestupy a validní tvary na krajních poměrech. Na kontaktním archu označ mezery, které by později vyřešily nové znaky. [Good Flag, Bad Flag](https://www.nava.org/good-flag-bad-flag)
+
+## `@worker-3`
+
+- `src/flags/generate-v4.ts`
+- `src/flags/v4/quality.ts`
+- `src/flags/v4/national-patterns.ts`
+- `tests/flags-v4.test.ts`
 
 ```ts
-declare function generateFlag(seed: Extract<Seed, { version: 'v2' }>, size: FlagSize): Promise<FlagDesign>;
+type V4VisualSignature = Readonly<{
+  fieldSamples: readonly string[];
+  motifs: readonly Readonly<{ id: SymbolId; box: Box; fill: string }>[];
+}>;
+type V4Design = V3Design & Readonly<{ visualSignature: V4VisualSignature }>;
+
+declare function generateFlagV4(seed: V4Seed, size: FlagSize): Promise<V4Design>;
+declare function createVisualSignature(design: FlagDesign): V4VisualSignature;
+declare function compareV4Visuals(a: V4VisualSignature, b: V4VisualSignature): number;
+declare function areV4VisualsSimilar(a: V4VisualSignature, b: V4VisualSignature): boolean;
+declare function matchesNationalPattern(signature: V4VisualSignature): boolean;
+```
+
+- Odvozuj volby pro počet barev, kompozici a paletu odděleně ze seedu. Výchozí váhy pro 2/3/4/5 skutečně viditelných barev jsou 42/45/11/2 %. Mezi způsobilými kompozicemi vyvažuj rodiny, aby velká rodina šablon nepřebrala většinu losování. V omezeném počtu pokusů vyber první čitelný návrh pro vylosovaný počet barev. Rezervní recept musí projít stejnými kontrolami včetně podobnosti se státními vzory.
+- Podpis sestav na kanonickém 3:2 z viditelných polí na pravidelné mřížce a z normalizované polohy, velikosti, identity a barvy motivů. Porovnávej tvary i percepční vzdálenost barev. Katalog státních vzorů odvoď z doložených barev, struktur a tolerancí proporcí. Začni u jednoduchých trikolór, bikolór a křížů. Vzdálenost 0 znamená shodu. Vynech těsné shody, dovol zřetelně odlišné varianty a testuj obojí.
+- Vyber recept na 3:2 a vyrenderuj jej v požadovaném rozměru. Testuj opakovatelnost, vlastnosti při změně poměru stran a výběr dalšího kandidáta po odmítnutí.
+
+## `@worker-4`
+
+- `src/flags/seed.ts`
+- `src/flags/batch.ts`
+- `src/app/useFlagWorker.ts`
+- `tests/flags-compat.test.ts`
+- `tests/flags-v4-batch.test.ts`
+
+```ts
+type V4Seed = Readonly<{ version: 'v4'; value: string }>;
+
+declare function parseSeed(input: string): SeedResult;
+declare function createRandomSeed(version?: 'v2' | 'v3' | 'v4'): string;
+```
+
+- Přidej `V4Seed` do `Seed`, explicitní prefix `v4:`, NFC a limit 1–256 UTF-8 bajtů obsahu. Generuj 128bitové náhodné seedy a odděl hash jmenným prostorem verze. Zachovej dosavadní význam seedu bez prefixu i výchozí návrat `createRandomSeed()`.
+- Doplň `v4` do odvození seedu látky. Ověř, že stejné uložené seedy `v1–v3` dál dávají původní SVG a pořadí karet. Stávající kompatibilitní otisky ponech jako pevné regresní testy.
+
+```ts
+declare function deriveV4BatchSeed(root: V4Seed, candidate: number): Promise<V4Seed>;
+
 declare function generateFlagBatch(
   request: BatchRequest,
   describeLegacy: (seed: number) => Promise<LegacyLayout>,
@@ -90,112 +113,33 @@ declare function generateFlagBatch(
 ): AsyncIterable<BatchFlag>;
 ```
 
-- Ve `v2` odděl palety a geometrii od seedu a volby varianty. Zachovej dosavadní kontrast, pořadí čtení PRNG a SVG otisky.
-- Z dávky vyčleň porovnání geometrie a pravidla rozmanitosti. Zachovej pořadí, prefixy, hodnocení při 3:2, rezervu, chování při vyčerpání a body zrušení.
-
-## `@worker-3`
-
-- `src/flags/symbols-nature.ts`
-- `src/flags/symbols-heraldry.ts`
-- `src/flags/symbols/weather.ts`
-- `src/flags/symbols/land-water.ts`
-- `src/flags/symbols/plants.ts`
-- `src/flags/symbols/birds.ts`
-- `src/flags/symbols/land-animals.ts`
-- `src/flags/symbols/sea-life.ts`
-- `src/flags/symbols/celestial.ts`
-- `src/flags/symbols/crosses.ts`
-- `src/flags/symbols/tools.ts`
-- `src/flags/symbols/navigation.ts`
-- `src/flags/symbols/architecture.ts`
-- `src/flags/symbols/heraldry.ts`
-
-```ts
-declare const natureSymbols: typeof weather & typeof landWater & typeof plants
-  & typeof birds & typeof landAnimals & typeof seaLife;
-declare const heraldrySymbols: typeof celestial & typeof crosses & typeof tools
-  & typeof navigation & typeof architecture & typeof heraldry;
-```
-
-- Přesuň položky po rodinách včetně cest, metadat a licencí. Zachovej doslovné typy klíčů a přesné pořadí `Object.keys(motifCatalog)`.
-- Zachovej kontrolu duplicit v celém katalogu i uvnitř nových skupin před jejich spojením.
-
-## `@worker-4`
-
-- `flag-processor/Cargo.toml`
-- `flag-processor/src/lib.rs`
-- `flag-processor/src/palette_probe.rs`
-
-```rust
-pub fn probe_v3_palette(
-    palette_index: u32,
-    perm_offset: u32,
-    required_color_count: u32,
-    direct_bg_role: u32,
-) -> Result<Box<[u32]>, JsValue>;
-
-pub fn probe_v3_palettes(requests: &[u32]) -> Result<Box<[u32]>, JsValue>;
-
-pub fn probe_v3_boundary(requests: &[u32]) -> Result<Box<[u32]>, JsValue>;
-```
-
-- Pod Cargo feature `palette-probe` portuj celý deterministický výběr barev `v3` z referenčního commitu. Zachovej pořadí, kontrast a fallbacky. Výchozí produkční sestavení tyto exporty vynechá.
-- Požadavek tvoří čtveřice v pořadí parametrů. Role kóduj `0` bez role, `1` primary, `2` secondary, `3` accent, `4` detail. Výsledek obsahuje šest `0xRRGGBB` hodnot v pořadí primary, secondary, accent, detail, motif, directBg. Odmítni neplatné počty barev, role a neúplné čtveřice.
-- Hromadný export vyhodnotí vstupy v pořadí v jednom volání. Kontrolní export přijme stejný buffer a vrátí šest pevných hodnot na čtveřici pro odhad ceny volání, alokace a kopírování. Přidej Rust testy pro validaci a shodu jednotlivých a hromadných výsledků.
+- Pro kořen `v4` odvozuj další karty v prostoru `v4`. První karta odpovídá kořenu. Dávka upřednostní různé rodiny, znaky a barvy, vynechá blízké vizuální shody a má omezený počet pokusů i vlastní deterministickou rezervu. Při vyčerpání oznam chybu dávky. K položce `BatchFlag` přidej volitelný `visualSignature?: V4VisualSignature` pro `v4`.
+- Zachovej postupné zobrazování a zrušení přes `AbortSignal`. Ověř prefixy pro počty 1–10, nové použití libovolného zobrazeného seedu přes Apply a stabilní výběr kandidátů při změně rozměru. Historie aplikace nemění výsledek explicitního seedu.
 
 ## `@worker-5`
 
-- `scripts/bench-flags.mjs`
-- `benchmarks/flags.html`
-- `benchmarks/flags.ts`
-- `benchmarks/flags.worker.ts`
-- `benchmarks/flag-backends.ts`
-- `benchmarks/RESULTS.md`
-
-```ts
-type BenchmarkBackend = 'ts-main' | 'ts-worker' | 'wasm-worker';
-type BenchmarkRequest = Readonly<{ seed: V3Seed; size: FlagSize; count: 1 | 10 }>;
-declare function verifyPaletteParity(): Promise<void>;
-declare function runBatchBenchmark(backend: BenchmarkBackend, request: BenchmarkRequest): Promise<void>;
-```
-
-- Ověř přesnou shodu TS a Rustu pro všechny indexy palet, offsety 0–23, počty barev 2–4 a všech pět rolí. Pak porovnej SVG a pořadí seedů v dávkách. Adapter `wasm-worker` vloží Rustový resolver workera 4 přes rozhraní workera 2. TS a Wasm ve workeru sdílejí stejný protokol a zbytek algoritmu.
-- Měř čas do první vlajky i celé dávky na pevných seedech při 768×512, 1:4 a 4:1. Počítej volání generátoru, sleduj práci hlavního vlákna a změř varianty s teplou i studenou cache. Střídej varianty, na stejném prohlížeči a stroji měř alespoň 30 vzorků na případ a vykaž medián a p95 pro desktop i opakovatelný zpomalený profil.
-- Mikroměření oddělí TS a Wasm resolver, jednotlivá a hromadná volání a kontrolní export. Změř převod dat, alokace a round trip workeru včetně kopie oproti transferu. Porovnej cenu na položku pro 1, 16 a 160 požadavků a popiš složitost podle počtu kandidátů a velikosti palety.
-
-```ts
-type AssetBytes = Readonly<{ raw: number; gzip: number; brotli: number }>;
-declare function runStartupBenchmark(backend: BenchmarkBackend): Promise<void>;
-declare function runPixelBenchmark(size: FlagSize): Promise<void>;
-```
-
-- Produkční JS, worker a Wasm vykazuj po souborech i v součtu pro start `v3` a první efekt. Změř rozdíl release Wasm s feature a bez ní, testovací buildy, skutečný HTTP přenos a dobu stažení, kompilace a inicializace. Při streamované kompilaci vykaž i společný čas. Pokud testovací build obsahuje oba resolvery, označ jeho velikost jako velikost benchmarku.
-- U 768×512 a 3840×2560 změř velikost RGBA a Wasm lineární paměti před a po efektu, cenu přenosu/kopií, efektu a převodu do PNG. Kapacitu lineární paměti vykazuj odděleně od paměti procesu.
-- `node scripts/bench-flags.mjs` sestaví release varianty a uloží vzorky pod `test-output/`. Do `RESULTS.md` zapiš příkazy, verze, podmínky, výsledky a doporučení pro další port podle shody SVG, součtu přenesených bajtů, startu a odezvy. Zohledni šum měření.
-
-## `@worker-6`
-
-- `tests/flags-compat.test.ts`
-- `tests/fixtures/flag-output.json`
+- `src/App.tsx`
+- `src/app/FlagControls.tsx`
+- `src/app/random-v4.ts`
+- `tests/flags.spec.ts`
+- `scripts/bench-flags-v4.mjs`
+- `benchmarks/V4-QUALITY.md`
 - `AGENTS.md`
 
 ```ts
-type FlagFixture = Readonly<{
-  seed: string;
-  size: FlagSize;
-  count: 1 | 10;
-  expectedSeedLabels: readonly string[];
-  expectedSvgSha256: readonly string[];
-}>;
-type FlagCompatibilityFixtures = Readonly<{
-  revision: string;
-  compositionIds: readonly string[];
-  motifIds: readonly string[];
-  flags: readonly FlagFixture[];
-}>;
-declare function verifyFlagCompatibility(fixtures: FlagCompatibilityFixtures): Promise<void>;
+declare function selectRandomV4Seed(
+  recent: readonly V4VisualSignature[],
+  signal?: AbortSignal,
+): Promise<V4Seed>;
 ```
 
-- Otisky vygeneruj před refaktorem z `f3a85f3f8b71`. Pokryj `v1/v2/v3`, Unicode po NFC, motiv i variantu bez motivu, 3:2 a oba krajní poměry, desetikusové dávky a jejich jednoprvkové prefixy. Zaznamenej i přesné pořadí ID kompozic a motivů.
-- Po integraci spusť `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build`, `PLAYWRIGHT_PREVIEW=1 pnpm test:e2e` a Rust testy s feature i bez ní. Spusť i benchmark na integrovaném stromu a ověř jeho report.
-- Aktualizuj `AGENTS.md` podle výsledné architektury a přidej příkaz benchmarku. Experimentální port zůstane v testovací cestě, o nasazení rozhodnou výsledky.
+- Výchozí vlajka a Generate používají `v4`. Pro Generate porovnej nejvýše osm kořenových kandidátů s posledními 64 zobrazenými `v4` kartami v paměti aktuální relace. Vezmi první dostatečně odlišný, jinak nejvzdálenější. Zobraz skutečně vybraný seed.
+- Apply, novější Generate a ukončení komponenty zruší starší výběr. Zachovej průběžný stav, stabilní lištu galerie, SVG/PNG export a volbu látky. Ověř náhodný `v4`, opakování přes Apply i export a zachovej testy starších verzí.
+
+```ts
+declare function benchmarkV4Quality(sampleCount: number): Promise<void>;
+```
+
+- Porovnej 100 000 pevných seedů každé verze při 768×512 ve stejných blocích po 50. Vykaž četnost přesných shod v celém vzorku, vizuálních shod ve stejných blocích, státních vzorů a počtů barev. U přesných shod počítej podíl shodných dvojic, u vizuálních podíl bloků s alespoň jednou shodou. Pro obě verze použij stejný podpis a práh. Cíl je nejméně 10× nižší četnost přesných a 3× nižší četnost vizuálních shod oproti `v3`.
+- Sestav při stejné velikosti zaslepené kontaktní archy `v3` a `v4` s předem zvoleným vzorkem. Zkontroluj siluetu, dominantní motiv, čitelnost a podobnost se státními vlajkami. Přilož ukázky včetně hraničních shod, změř čas do první vlajky a celé dávky a spusť typy, lint, unit testy a produkční Playwright v Chromiu i WebKitu.
+- Po integraci doplň `AGENTS.md` o pravidla `v4`, testy, zdroje motivů a postup měření. Z katalogu použij jen položky s doloženým původem a podmínkami použití z `ASSET_CREDITS.md`.
