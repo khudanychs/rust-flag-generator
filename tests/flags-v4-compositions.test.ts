@@ -6,7 +6,13 @@ import { fileURLToPath } from 'node:url';
 
 import { renderFlagSvg } from '../src/flags/render.ts';
 import { createRng } from '../src/flags/seed.ts';
-import { flagSymbols, motifCatalog } from '../src/flags/symbols.ts';
+import {
+  flagSymbols,
+  historicMotifs,
+  legacyMotifIds,
+  motifCatalog,
+  type HistoricMotifId,
+} from '../src/flags/symbols.ts';
 import type { Box, FlagDesign, FlagLayer, FlagSize, Point, SymbolId } from '../src/flags/types.ts';
 import {
   V4_COMPOSITIONS,
@@ -801,7 +807,7 @@ test('all V4_COMPOSITIONS produce 100% canvas coverage, exact visible roles, val
   );
 });
 
-test('32px motif rasterization legibility and ASSET_CREDITS provenance across all reachable catalog symbols', () => {
+test('32px motif rasterization legibility and ASSET_CREDITS provenance across all catalog symbols while v4 stays on legacy motifs', () => {
   const reachedSymbols = new Set<SymbolId>();
 
   for (let compIdx = 0; compIdx < V4_COMPOSITIONS.length; compIdx++) {
@@ -819,12 +825,27 @@ test('32px motif rasterization legibility and ASSET_CREDITS provenance across al
     }
   }
 
-  const allCatalogIds = Object.keys(motifCatalog) as SymbolId[];
+  const legacySet = new Set<SymbolId>(legacyMotifIds);
+  assert.equal(legacyMotifIds.length, 124, `Expected 124 legacy motifs, got ${legacyMotifIds.length}`);
+  for (const id of reachedSymbols) {
+    assert.ok(legacySet.has(id), `v4 sampled non-legacy symbol "${id}"`);
+  }
   assert.equal(
     reachedSymbols.size,
-    allCatalogIds.length,
-    `Expected all ${allCatalogIds.length} catalog symbols to be reachable, reached ${reachedSymbols.size}`,
+    legacyMotifIds.length,
+    `Expected all ${legacyMotifIds.length} legacy catalog symbols to be reachable by v4, reached ${reachedSymbols.size}`,
   );
+
+  const allCatalogIds = Object.keys(motifCatalog) as SymbolId[];
+  const historicIds = Object.keys(historicMotifs) as HistoricMotifId[];
+  assert.equal(historicIds.length, 6, `Expected 6 historic motifs, got ${historicIds.length}`);
+  assert.equal(
+    allCatalogIds.length,
+    legacyMotifIds.length + historicIds.length,
+    `Expected 130 total catalog symbols, got ${allCatalogIds.length}`,
+  );
+
+  const creditsText = fs.readFileSync(path.resolve(testsDir, '../ASSET_CREDITS.md'), 'utf8');
 
   for (const id of allCatalogIds) {
     const entry = motifCatalog[id];
@@ -832,6 +853,18 @@ test('32px motif rasterization legibility and ASSET_CREDITS provenance across al
       assert.ok(
         entry.origin.license === 'CC0-1.0' || entry.origin.license === 'Public Domain',
         `${id}: unapproved license ${entry.origin.license}`,
+      );
+      assert.ok(
+        creditsText.includes(`### \`${id}\``),
+        `${id}: missing section in ASSET_CREDITS.md`,
+      );
+      assert.ok(
+        creditsText.includes(entry.origin.url),
+        `${id}: missing source URL ${entry.origin.url} in ASSET_CREDITS.md`,
+      );
+      assert.ok(
+        creditsText.includes(entry.origin.author),
+        `${id}: missing author ${entry.origin.author} in ASSET_CREDITS.md`,
       );
     }
 

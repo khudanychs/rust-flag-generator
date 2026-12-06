@@ -15,7 +15,7 @@ import {
 } from "../src/flags/seed.ts";
 import { deriveFabricSeed } from "../src/app/useFlagWorker.ts";
 import { renderFlagSvg, renderLegacyDesign } from "../src/flags/render.ts";
-import { flagSymbols, motifCatalog } from "../src/flags/symbols.ts";
+import { flagSymbols, historicMotifs, legacyMotifIds, motifCatalog } from "../src/flags/symbols.ts";
 import { generateFlag } from "../src/flags/generate.ts";
 import { V3_COMPOSITIONS } from "../src/flags/compositions.ts";
 import { generateFlagV3 } from "../src/flags/generate-v3.ts";
@@ -161,9 +161,14 @@ export async function verifyFlagCompatibility(
     "V3_COMPOSITIONS order or IDs diverged from pre-refactor baseline",
   );
   assert.deepEqual(
-    Object.keys(motifCatalog),
+    legacyMotifIds,
     fixtures.motifIds,
-    "motifCatalog key order or IDs diverged from pre-refactor baseline",
+    "legacyMotifIds key order or IDs diverged from pre-refactor baseline",
+  );
+  assert.deepEqual(
+    Object.keys(motifCatalog).slice(0, fixtures.motifIds.length),
+    fixtures.motifIds,
+    "motifCatalog legacy prefix diverged from pre-refactor baseline",
   );
 
   const describeLegacy = await createDescribeLegacy();
@@ -174,12 +179,18 @@ export async function verifyFlagCompatibility(
 
 const baselineFixtures = loadCompatibilityFixtures();
 
-test("compatibility fixtures preserve exact V3_COMPOSITIONS and motifCatalog order", () => {
+test("compatibility fixtures preserve exact V3_COMPOSITIONS and legacyMotifIds order", () => {
   assert.deepEqual(
     V3_COMPOSITIONS.map((c) => c.id),
     baselineFixtures.compositionIds,
   );
-  assert.deepEqual(Object.keys(motifCatalog), baselineFixtures.motifIds);
+  assert.deepEqual(legacyMotifIds, baselineFixtures.motifIds);
+  assert.equal(legacyMotifIds.length, 124);
+  assert.equal(Object.keys(motifCatalog).length, 124 + Object.keys(historicMotifs).length);
+  assert.deepEqual(
+    Object.keys(motifCatalog).slice(0, baselineFixtures.motifIds.length),
+    baselineFixtures.motifIds,
+  );
 });
 
 for (const fixture of baselineFixtures.flags) {

@@ -77,7 +77,7 @@ export function FlagControls(props: FlagControlsProps): JSX.Element {
             type="text"
             value={seedText}
             onChange={(e) => onSeedTextChange(e.target.value)}
-            placeholder="e.g. v4:42, v3:42, v2:42, Czechia, or 0..1000000"
+            placeholder="e.g. v6:42, v5:42, v4:42, v2:42, Czechia, or 0..1000000"
           />
         </div>
 

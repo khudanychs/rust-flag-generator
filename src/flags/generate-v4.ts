@@ -19,7 +19,11 @@ import {
 } from './v4/palette.ts';
 import { createVisualSignature, type V4VisualSignature } from './v4/quality.ts';
 
-export type V4Design = V3Design & Readonly<{ visualSignature: V4VisualSignature }>;
+export type V4Design = V3Design & Readonly<{
+  visualSignature: V4VisualSignature;
+  /** Semantic border audit available for v6/v7 candidate selection. */
+  redundantBorder?: boolean;
+}>;
 
 export type V4CandidateRejectionContext = Readonly<{
   attempt: number;

@@ -1,10 +1,14 @@
 import type { FlagDesign, FlagSize, LegacyLayout, SymbolId } from './types.ts';
-import type { Seed, V3Seed, V4Seed } from './seed.ts';
+import type { Seed, V3Seed, V4Seed, V6Seed, V7Seed, ModernSeed } from './seed.ts';
 import type { ResolveV3Colors } from './compositions.ts';
 import { renderFlagSvg, renderLegacyDesign } from './render.ts';
 import { flagSymbols } from './symbols.ts';
 import { generateFlag } from './generate.ts';
 import { generateFlagV3, type V3Design } from './generate-v3.ts';
+import { generateFlagV5 } from './generate-v5.ts';
+import { generateFlagV6, V6_RESERVE_SEEDS } from './generate-v6.ts';
+import { generateHistoricFlag, V7_RESERVE_SEEDS } from './generate-v7.ts';
+import { similarStructure, structureKey } from './structure.ts';
 import { generateFlagV4, type V4Design } from './generate-v4.ts';
 import {
   areV4VisualsSimilar,
@@ -49,8 +53,12 @@ export type BatchSearchOptions = Readonly<{
   maxCandidates?: number;
   reserveSeeds?: readonly V3Seed[];
   v4ReserveSeeds?: readonly V4Seed[];
+  v6ReserveSeeds?: readonly V6Seed[];
+  v7ReserveSeeds?: readonly V7Seed[];
   generateV3?: (seed: V3Seed, size: FlagSize) => Promise<V3Design>;
   generateV4?: (seed: V4Seed, size: FlagSize) => Promise<V4Design>;
+  generateV6?: (seed: V6Seed, size: FlagSize) => Promise<V4Design>;
+  generateV7?: (seed: V7Seed, size: FlagSize) => Promise<V4Design>;
   resolveColors?: ResolveV3Colors;
 }>;
 
@@ -135,7 +143,10 @@ function formatSeedLabel(seed: Seed): string {
     case 'v3':
       return seed.value.startsWith('v3:') ? seed.value : `v3:${seed.value}`;
     case 'v4':
-      return seed.value.startsWith('v4:') ? seed.value : `v4:${seed.value}`;
+    case 'v5':
+    case 'v6':
+    case 'v7':
+      return seed.value.startsWith(seed.version + ':') ? seed.value : `${seed.version}:${seed.value}`;
   }
 }
 
@@ -224,7 +235,7 @@ function sameSize(a: FlagSize, b: FlagSize): boolean {
 }
 
 type V4CandidateSummary = Readonly<{
-  seed: V4Seed;
+  seed: ModernSeed;
   evalDesign: V4Design;
   geometryKey: string;
   compositionFamily: string;
@@ -287,7 +298,7 @@ function recordV4Colors(history: V4ColorHistory, design: FlagDesign): void {
   }
 }
 
-function buildV4CandidateSummary(seed: V4Seed, evalDesign: V4Design): V4CandidateSummary {
+function buildV4CandidateSummary(seed: ModernSeed, evalDesign: V4Design): V4CandidateSummary {
   const { primaryColor, paletteColors } = extractDesignColors(evalDesign.flag);
   return {
     seed,
@@ -307,12 +318,12 @@ function rankV4Candidate(
   acceptedSignatures: readonly V4VisualSignature[],
   colorHistory: V4ColorHistory,
 ): V4CandidateRank | null {
-  if (diversity.seenGeometryKeys.has(summary.geometryKey)) {
+  if (summary.evalDesign.redundantBorder || diversity.seenGeometryKeys.has(summary.geometryKey)) {
     return null;
   }
 
   const familyCount = diversity.familyCounts.get(summary.compositionFamily) ?? 0;
-  if (familyCount >= MAX_PER_FAMILY) {
+  if (familyCount >= (summary.seed.version === 'v5' ? 4 : MAX_PER_FAMILY)) {
     return null;
   }
 
@@ -323,16 +334,26 @@ function rankV4Candidate(
 
   if (summary.mainMotif !== null) {
     const motifCount = diversity.motifCounts.get(summary.mainMotif) ?? 0;
-    if (motifCount >= MAX_PER_MOTIF) {
+    // v7 draws from 6 historic motifs, so a 10-flag batch allows up to 2 flags per motif
+    // while prioritizing unused motifs first via structuralScore below.
+    const maxPerMotif = summary.seed.version === 'v7' ? 2 : MAX_PER_MOTIF;
+    if (motifCount >= maxPerMotif) {
       return null;
     }
-  } else if (diversity.noMotifCount >= MAX_NO_MOTIF) {
+  } else if (
+    diversity.noMotifCount >=
+    (summary.seed.version === 'v5' ? 6 : summary.seed.version === 'v6' ? 4 : MAX_NO_MOTIF)
+  ) {
     return null;
   }
 
+  const skeleton =
+    summary.seed.version === 'v5' || summary.seed.version === 'v6' || summary.seed.version === 'v7'
+      ? structureKey(summary.evalDesign.visualSignature)
+      : null;
   let minVisualDistance = Infinity;
   for (const acceptedSig of acceptedSignatures) {
-    if (areV4VisualsSimilar(summary.evalDesign.visualSignature, acceptedSig)) {
+    if ((skeleton && similarStructure(skeleton, structureKey(acceptedSig))) || areV4VisualsSimilar(summary.evalDesign.visualSignature, acceptedSig)) {
       return null;
     }
     const distance = compareV4Visuals(summary.evalDesign.visualSignature, acceptedSig);
@@ -343,7 +364,9 @@ function rankV4Candidate(
 
   const unusedFamily = familyCount === 0;
   const unusedComposition = compositionCount === 0;
-  const hasMotif = summary.mainMotif !== null;
+  const hasMotif =
+    summary.mainMotif !== null &&
+    (summary.seed.version !== 'v7' || (diversity.motifCounts.get(summary.mainMotif) ?? 0) === 0);
 
   let structuralScore: CandidateScore = 1;
   if (unusedFamily && hasMotif && unusedComposition) {
@@ -389,14 +412,31 @@ function isBetterV4Rank(candidate: V4CandidateRank, best: V4CandidateRank | null
 }
 
 async function* generateV4FlagBatch(
-  request: BatchRequest & { readonly rootSeed: V4Seed },
+  request: BatchRequest & { readonly rootSeed: ModernSeed },
   signal: AbortSignal | undefined,
   options: BatchSearchOptions | undefined,
   maxCandidates: number,
 ): AsyncGenerator<BatchFlag, void, undefined> {
   const rootSeed = request.rootSeed;
-  const reserveSeeds = options?.v4ReserveSeeds ?? V4_RESERVE_SEEDS;
-  const runGenerateV4 = options?.generateV4 ?? generateFlagV4;
+  const reserveSeeds: readonly ModernSeed[] =
+    rootSeed.version === 'v7'
+      ? options?.v7ReserveSeeds ?? V7_RESERVE_SEEDS
+      : rootSeed.version === 'v6'
+        ? options?.v6ReserveSeeds ?? V6_RESERVE_SEEDS
+        : rootSeed.version === 'v5'
+          ? V4_RESERVE_SEEDS.map(({ value }) => ({ version: 'v5' as const, value: 'v5:' + value.slice(3) }))
+          : options?.v4ReserveSeeds ?? V4_RESERVE_SEEDS;
+  const legacyGenerator = options?.generateV4 ?? generateFlagV4;
+  const v6Generator = options?.generateV6 ?? generateFlagV6;
+  const v7Generator = options?.generateV7 ?? generateHistoricFlag;
+  const runGenerateV4 = (seed: ModernSeed, size: FlagSize) =>
+    seed.version === 'v7'
+      ? v7Generator(seed, size)
+      : seed.version === 'v6'
+        ? v6Generator(seed, size)
+        : seed.version === 'v5'
+          ? generateFlagV5(seed, size)
+          : legacyGenerator(seed, size);
   const isCanonicalSize = sameSize(request.size, EVAL_SIZE_3_2);
 
   throwIfAborted(signal);
@@ -445,7 +485,14 @@ async function* generateV4FlagBatch(
       return cached;
     }
     throwIfAborted(signal);
-    const seed = await deriveV4BatchSeed(rootSeed, index);
+    const seed: ModernSeed =
+      rootSeed.version === 'v7'
+        ? { version: 'v7', value: 'v7:' + await sha256HexPrefix16('batch:v7|' + formatSeedLabel(rootSeed) + '|' + index) }
+        : rootSeed.version === 'v6'
+          ? { version: 'v6', value: 'v6:' + await sha256HexPrefix16('batch:v6|' + formatSeedLabel(rootSeed) + '|' + index) }
+          : rootSeed.version === 'v5'
+            ? { version: 'v5', value: 'v5:' + await sha256HexPrefix16('batch|' + formatSeedLabel(rootSeed) + '|' + index) }
+            : await deriveV4BatchSeed(rootSeed, index);
     throwIfAborted(signal);
     const evalDesign = await runGenerateV4(seed, EVAL_SIZE_3_2);
     const summary = buildV4CandidateSummary(seed, evalDesign);
@@ -508,7 +555,7 @@ async function* generateV4FlagBatch(
 
     if (!chosenSummary) {
       throw new Error(
-        `Exhausted v4 batch candidate search and reserve after ${slot - 1} of ${request.count} flags.`,
+        `Exhausted ${rootSeed.version} batch candidate search and reserve after ${slot - 1} of ${request.count} flags.`,
       );
     }
 
@@ -563,7 +610,12 @@ export async function* generateFlagBatch(
 
   throwIfAborted(signal);
 
-  if (request.rootSeed.version === 'v4') {
+  if (
+    request.rootSeed.version === 'v4' ||
+    request.rootSeed.version === 'v5' ||
+    request.rootSeed.version === 'v6' ||
+    request.rootSeed.version === 'v7'
+  ) {
     yield* generateV4FlagBatch(
       { rootSeed: request.rootSeed, count: request.count, size: request.size },
       signal,

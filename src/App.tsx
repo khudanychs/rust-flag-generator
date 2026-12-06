@@ -9,16 +9,28 @@ import {
 } from "react";
 import "./App.css";
 import "./app/gallery.css";
+import "./app/flag-review.css";
 import { FlagControls } from "./app/FlagControls.tsx";
-import { selectRandomV4Seed } from "./app/random-v4.ts";
+import { FlagReview } from "./app/FlagReview.tsx";
+import {
+  loadPreferenceRankingEnabled,
+  savePreferenceRankingEnabled,
+  selectRandomV4Seed,
+} from "./app/random-v4.ts";
 import type { FilterType, FlagEffects } from "./app/raster.ts";
+import { loadReviewSession } from "./app/review-store.ts";
 import { useFlagBatch } from "./app/useFlagBatch.ts";
 import { useFlagExport } from "./app/useFlagExport.ts";
 import { useFlagPreviews } from "./app/useFlagPreviews.ts";
 import { useFlagWorker } from "./app/useFlagWorker.ts";
 import { FlagGallery } from "./FlagGallery.tsx";
 import { parseBatchCount } from "./flags/batch.ts";
-import { createRandomSeed, parseSeed, type Seed } from "./flags/seed.ts";
+import {
+  isExperimentalPreferenceResult,
+  type PreferenceResult,
+} from "./flags/preferences/ranking.ts";
+import { fitReviewProgress } from "./flags/preferences/review.ts";
+import { parseSeed, type ModernSeed, type Seed } from "./flags/seed.ts";
 import type { FlagSize } from "./flags/types.ts";
 import type { V4VisualSignature } from "./flags/v4/quality.ts";
 
@@ -31,38 +43,27 @@ type AppliedBatch = {
   seq: number;
 };
 
-function createInitialBatchState(): { text: string; applied: AppliedBatch } {
-  const text = createRandomSeed("v4");
-  const parsed = parseSeed(text);
-  if (!parsed.ok) {
-    throw new Error(`Invalid generated random seed: ${parsed.error}`);
-  }
-  return {
-    text,
-    applied: {
-      rootSeed: parsed.seed,
-      seedLabel: text,
-      count: 1,
-      seq: 0,
-    },
-  };
-}
-
-export function App(): JSX.Element {
-  const [initialBatch] = useState(createInitialBatchState);
+export function App({ initialSeed }: { initialSeed: ModernSeed }): JSX.Element {
   const [width, setWidth] = useState(768);
   const [height, setHeight] = useState(512);
-  const [seedText, setSeedText] = useState<string>(initialBatch.text);
+  const [seedText, setSeedText] = useState<string>(initialSeed.value);
   const [countText, setCountText] = useState<string>("1");
-  const [appliedBatch, setAppliedBatch] = useState<AppliedBatch>(
-    initialBatch.applied,
-  );
+  const [appliedBatch, setAppliedBatch] = useState<AppliedBatch>({
+    rootSeed: initialSeed, seedLabel: initialSeed.value, count: 1, seq: 0,
+  });
   const [inputError, setInputError] = useState<string | null>(null);
   const [filter, setFilter] = useState<FilterType>("none");
   const [enableFabric, setEnableFabric] = useState(false);
   const [retryToken, setRetryToken] = useState(0);
   const [previewToken, setPreviewToken] = useState(0);
   const [isSelectingSeed, setIsSelectingSeed] = useState(false);
+  const [mode, setMode] = useState<"generator" | "review">("generator");
+  const [preferenceResult, setPreferenceResult] =
+    useState<PreferenceResult | null>(null);
+  const [rankingOverride, setRankingOverride] = useState<boolean | null>(null);
+  const rankingEnabled = rankingOverride ?? loadPreferenceRankingEnabled(
+    preferenceResult !== null && !isExperimentalPreferenceResult(preferenceResult),
+  );
 
   const recentV4SignaturesRef = useRef<V4VisualSignature[]>([]);
   const recordedBatchRef = useRef<{ batchKey: string; count: number }>({
@@ -91,14 +92,25 @@ export function App(): JSX.Element {
   });
 
   useEffect(() => {
+    let cancelled = false;
+    void loadReviewSession()
+      .then((session) => {
+        if (cancelled) return;
+        setPreferenceResult(fitReviewProgress(session));
+      })
+      .catch(() => {
+        // Ignore IndexedDB unavailability on startup; generator works without a profile.
+      });
+
     return () => {
+      cancelled = true;
       generateRequestIdRef.current += 1;
       generateAbortRef.current?.abort();
       generateAbortRef.current = null;
     };
   }, []);
 
-  // Track up to the last 64 displayed v4 signatures in session memory for random Generate diversity.
+  // Track up to the last 64 displayed visual signatures in session memory for random Generate diversity.
   useEffect(() => {
     if (recordedBatchRef.current.batchKey !== batch.batchKey) {
       recordedBatchRef.current = { batchKey: batch.batchKey, count: 0 };
@@ -208,7 +220,12 @@ export function App(): JSX.Element {
     setInputError(null);
     clearExportError();
 
-    void selectRandomV4Seed(recentSnapshot, controller.signal)
+    const activeProfile =
+      rankingEnabled && preferenceResult?.profile
+        ? preferenceResult.profile
+        : undefined;
+
+    void selectRandomV4Seed(recentSnapshot, controller.signal, activeProfile)
       .then((selectedSeed) => {
         if (
           controller.signal.aborted ||
@@ -239,7 +256,19 @@ export function App(): JSX.Element {
         const message = err instanceof Error ? err.message : String(err);
         setInputError(message);
       });
-  }, [cancelPendingGenerate, countText, clearExportError]);
+  }, [
+    cancelPendingGenerate,
+    countText,
+    clearExportError,
+    rankingEnabled,
+    preferenceResult,
+  ]);
+
+  const handleToggleRanking = useCallback(() => {
+    const next = !rankingEnabled;
+    savePreferenceRankingEnabled(next);
+    setRankingOverride(next);
+  }, [rankingEnabled]);
 
   const handleRetryBanner = useCallback(() => {
     if (inputError !== null) {
@@ -269,7 +298,7 @@ export function App(): JSX.Element {
     if (inputError) return inputError;
     if (exportError) return `Export error: ${exportError}`;
     if (isSelectingSeed) {
-      return "Selecting distinct v4 flag…";
+      return "Selecting distinct flag…";
     }
     if (batch.error) {
       return `Batch stopped after ${batch.flags.length} of ${appliedBatch.count}: ${batch.error}`;
@@ -301,58 +330,97 @@ export function App(): JSX.Element {
 
   return (
     <div className="app">
-      <h1>Flag Generator</h1>
-
-      <FlagControls
-        width={width}
-        height={height}
-        seedText={seedText}
-        seedVersion={appliedBatch.rootSeed.version}
-        countText={countText}
-        filter={filter}
-        enableFabric={enableFabric}
-        isBatchPending={isBatchPending}
-        onWidthChange={setWidth}
-        onHeightChange={setHeight}
-        onSeedTextChange={setSeedText}
-        onCountTextChange={setCountText}
-        onFilterChange={handleFilterChange}
-        onEnableFabricChange={handleEnableFabricChange}
-        onSubmit={handleBatchSubmit}
-        onGenerate={handleGenerate}
-      />
-
-      <p
-        className="batch-status"
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-      >
-        {statusMessage}
-      </p>
-
-      {bannerError && (
-        <div className="error-banner" role="alert">
-          <p className="error">{bannerError}</p>
+      <header className="app-header">
+        <h1>Flag Generator</h1>
+        <div className="app-header-actions">
+          {mode === "generator" && preferenceResult?.profile && (
+            <button
+              type="button"
+              className="pref-mode-toggle"
+              aria-pressed={rankingEnabled}
+              onClick={handleToggleRanking}
+            >
+              {rankingEnabled ? "Recommended: On" : "Recommended: Off"}
+            </button>
+          )}
           <button
             type="button"
-            onClick={handleRetryBanner}
-            className="retry"
+            className="mode-switch"
+            onClick={() => {
+              if (mode === "generator") {
+                cancelPendingGenerate();
+                setMode("review");
+              } else {
+                setMode("generator");
+              }
+            }}
           >
-            Retry
+            {mode === "generator" ? "Rate Flags" : "Back to Generator"}
           </button>
         </div>
-      )}
+      </header>
 
-      <FlagGallery
-        cards={cards}
-        appliedCount={appliedBatch.count}
-        pending={isBatchPending}
-        baseSize={baseSize}
-        onPng={exportPng}
-        onSvg={exportSvg}
-        onRetry={retryCard}
-      />
+      {mode === "review" ? (
+        <FlagReview
+          onBack={() => setMode("generator")}
+          onProfileChange={setPreferenceResult}
+          rankingEnabled={rankingEnabled}
+          onToggleRanking={handleToggleRanking}
+        />
+      ) : (
+        <>
+          <FlagControls
+            width={width}
+            height={height}
+            seedText={seedText}
+            seedVersion={appliedBatch.rootSeed.version}
+            countText={countText}
+            filter={filter}
+            enableFabric={enableFabric}
+            isBatchPending={isBatchPending}
+            onWidthChange={setWidth}
+            onHeightChange={setHeight}
+            onSeedTextChange={setSeedText}
+            onCountTextChange={setCountText}
+            onFilterChange={handleFilterChange}
+            onEnableFabricChange={handleEnableFabricChange}
+            onSubmit={handleBatchSubmit}
+            onGenerate={handleGenerate}
+          />
+
+          <p
+            className="batch-status"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            {statusMessage}
+          </p>
+
+          {bannerError && (
+            <div className="error-banner" role="alert">
+              <p className="error">{bannerError}</p>
+              <button
+                type="button"
+                onClick={handleRetryBanner}
+                className="retry"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          <FlagGallery
+            cards={cards}
+            appliedCount={appliedBatch.count}
+            pending={isBatchPending}
+            baseSize={baseSize}
+            onPng={exportPng}
+            onSvg={exportSvg}
+            onRetry={retryCard}
+          />
+        </>
+      )}
     </div>
   );
 }

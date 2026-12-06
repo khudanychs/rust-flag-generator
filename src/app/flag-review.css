@@ -1,0 +1,485 @@
+/* Header bar integration for Generator / Review mode switching.
+   Keeps desktop single-flag mode within 100dvh with zero layout regression. */
+.app-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem 0.75rem;
+  margin: 0 0 0.5rem;
+}
+
+.app-header h1 {
+  margin: 0;
+}
+
+.app-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+}
+
+@media (min-width: 640px) {
+  .app:has(.gallery-grid--single) > .app-header {
+    flex: 0 0 auto;
+  }
+}
+
+@media (min-width: 640px) and (max-height: 620px) {
+  .app:has(.gallery-grid--single) .app-header {
+    margin-bottom: 0.35rem;
+  }
+}
+
+button.mode-switch {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-h);
+  white-space: nowrap;
+}
+
+button.mode-switch:hover:not(:disabled) {
+  background: var(--accent-bg);
+  border-color: var(--accent-border);
+}
+
+button.pref-mode-toggle {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-h);
+  white-space: nowrap;
+}
+
+button.pref-mode-toggle[aria-pressed="true"] {
+  border-color: #0f766e;
+  background: rgba(15, 118, 110, 0.14);
+  color: var(--text-h);
+}
+
+button.pref-mode-toggle:hover:not(:disabled) {
+  background: var(--accent-bg);
+  border-color: var(--accent-border);
+}
+
+/* Flag Review mode */
+.flag-review {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  width: 100%;
+  text-align: left;
+}
+
+.flag-review-intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+}
+
+.flag-review-prompt {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text-h);
+}
+
+.flag-review-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: min(260px, 100%);
+  flex: 0 1 320px;
+}
+
+.flag-review-progress-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+  font-size: 0.85rem;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.flag-review-progress-meta strong {
+  color: var(--text-h);
+}
+
+.flag-review-progress-bar {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--code-bg);
+  accent-color: #4f46e5;
+}
+
+.flag-review-progress-bar::-webkit-progress-bar {
+  background: var(--code-bg);
+  border-radius: 999px;
+}
+
+.flag-review-progress-bar::-webkit-progress-value {
+  background: #4f46e5;
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+
+.flag-review-progress-bar::-moz-progress-bar {
+  background: #4f46e5;
+  border-radius: 999px;
+}
+
+.flag-review-status {
+  margin: 0;
+  padding: 0.2rem 0.25rem;
+  min-height: 1.4em;
+  font-size: 0.85rem;
+  color: var(--text);
+}
+
+/* Uniform neutral matte surface so flag colors are judged without background tint bias */
+.flag-review-surface {
+  padding: 0.9rem;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: #e5e7eb;
+}
+
+@media (prefers-color-scheme: dark) {
+  .flag-review-surface {
+    background: #24262e;
+  }
+}
+
+.flag-review-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.85rem;
+  width: 100%;
+}
+
+@media (min-width: 480px) {
+  .flag-review-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 768px) {
+  .flag-review-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.flag-review-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0.4rem;
+  border: 2px solid transparent;
+  border-radius: 10px;
+  background: #d1d5db;
+  color: var(--text-h);
+  text-align: left;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    transform 0.12s ease;
+}
+
+@media (prefers-color-scheme: dark) {
+  .flag-review-card {
+    background: #313440;
+  }
+}
+
+.flag-review-card:hover:not(:disabled) {
+  border-color: #6366f1;
+}
+
+.flag-review-card[aria-pressed="true"] {
+  border-color: #4f46e5;
+  box-shadow: 0 0 0 3px #4f46e5;
+  background: #e0e7ff;
+}
+
+@media (prefers-color-scheme: dark) {
+  .flag-review-card[aria-pressed="true"] {
+    border-color: #818cf8;
+    box-shadow: 0 0 0 3px #818cf8;
+    background: #312e81;
+  }
+}
+
+.flag-review-card:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.flag-review-card-media {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #9ca3af;
+}
+
+.flag-review-card-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.flag-review-badge {
+  position: absolute;
+  top: 0.45rem;
+  right: 0.45rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  background: rgba(15, 23, 42, 0.45);
+  color: #fff;
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.flag-review-card[aria-pressed="true"] .flag-review-badge {
+  background: #4f46e5;
+  border-color: #fff;
+}
+
+.flag-review-placeholder {
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  border-radius: 8px;
+  background: rgba(148, 163, 184, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.85rem;
+  color: var(--text);
+}
+
+.flag-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+}
+
+.flag-review-selection-summary {
+  font-size: 0.9rem;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.flag-review-action-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+button.flag-review-confirm {
+  border: 1px solid #4f46e5;
+  background: #4f46e5;
+  color: #fff;
+  min-width: 10rem;
+}
+
+button.flag-review-confirm:hover:not(:disabled) {
+  background: #4338ca;
+  border-color: #4338ca;
+}
+
+/* Personal Results Panel (shown once approvedCount >= 100) */
+.flag-review-preferences-toggle {
+  align-self: flex-start;
+}
+
+.flag-review-results {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  padding: 1rem 1.1rem;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.flag-review-results-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+}
+
+.flag-review-results-header h2 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+.flag-review-badge-experimental {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  border: 1px solid #d97706;
+  background: rgba(217, 119, 6, 0.14);
+  color: #b45309;
+}
+
+@media (prefers-color-scheme: dark) {
+  .flag-review-badge-experimental {
+    color: #fbbf24;
+    border-color: #f59e0b;
+    background: rgba(245, 158, 11, 0.16);
+  }
+}
+
+.flag-review-experimental-note {
+  margin: 0;
+  padding: 0.6rem 0.8rem;
+  border-radius: 8px;
+  border: 1px solid rgba(217, 119, 6, 0.45);
+  background: rgba(217, 119, 6, 0.08);
+  color: var(--text-h);
+  font-size: 0.85rem;
+  line-height: 1.4;
+}
+
+.flag-review-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 0.65rem;
+}
+
+.flag-review-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.65rem 0.8rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--code-bg);
+}
+
+.flag-review-metric-label {
+  font-size: 0.78rem;
+  color: var(--text);
+}
+
+.flag-review-metric-value {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--text-h);
+  font-variant-numeric: tabular-nums;
+}
+
+.flag-review-metric-sub {
+  font-size: 0.75rem;
+  color: var(--text);
+}
+
+.flag-review-traits {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.75rem;
+}
+
+.flag-review-trait-group {
+  padding: 0.75rem 0.9rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--code-bg);
+}
+
+.flag-review-trait-group h3 {
+  margin: 0 0 0.5rem;
+  font-size: 0.9rem;
+  color: var(--text-h);
+}
+
+.flag-review-trait-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+}
+
+.flag-review-trait-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  color: var(--text-h);
+}
+
+.flag-review-trait-weight {
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.flag-review-results-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid var(--border);
+}
+
+.flag-review-results-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+@media (max-width: 480px) {
+  .flag-review-surface {
+    padding: 0.6rem;
+  }
+
+  .flag-review-actions,
+  .flag-review-results-controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .flag-review-action-buttons,
+  .flag-review-results-actions {
+    width: 100%;
+  }
+
+  .flag-review-action-buttons button,
+  .flag-review-results-actions button {
+    flex: 1 1 140px;
+  }
+}

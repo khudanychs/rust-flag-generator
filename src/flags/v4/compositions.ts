@@ -1,5 +1,5 @@
 import type { Xoshiro128StarStar } from '../seed.ts';
-import { motifCatalog } from '../symbols.ts';
+import { legacyMotifIds, motifCatalog } from '../symbols.ts';
 import type { Box, CatalogEntry, FlagLayer, FlagSize, Point, SymbolId } from '../types.ts';
 import type {
   V4ColorCount,
@@ -75,7 +75,7 @@ function hasVerifiedOrigin(entry: CatalogEntry): boolean {
   );
 }
 
-const VERIFIED_CATALOG_IDS: readonly SymbolId[] = (Object.keys(motifCatalog) as SymbolId[]).filter(
+const VERIFIED_CATALOG_IDS: readonly SymbolId[] = legacyMotifIds.filter(
   (id) => hasVerifiedOrigin(motifCatalog[id]),
 );
 

@@ -1,11 +1,16 @@
 export type V3Seed = Readonly<{ version: 'v3'; value: string }>;
 export type V4Seed = Readonly<{ version: 'v4'; value: string }>;
 
+export type V5Seed = Readonly<{ version: 'v5'; value: string }>;
+export type V6Seed = Readonly<{ version: 'v6'; value: string }>;
+export type V7Seed = Readonly<{ version: 'v7'; value: string }>;
+export type ModernSeed = V4Seed | V5Seed | V6Seed | V7Seed;
+
 export type Seed =
   | { version: 'v1'; value: number }
   | { version: 'v2'; value: string }
   | V3Seed
-  | V4Seed;
+  | ModernSeed;
 
 export type SeedResult =
   | { ok: true; seed: Seed }
@@ -107,7 +112,7 @@ export function createRng(
 
 function parsePrefixedSeed(
   normalized: string,
-  version: 'v3' | 'v4',
+  version: 'v3' | 'v4' | 'v5' | 'v6' | 'v7',
 ): SeedResult {
   const content = normalized.slice(version.length + 1);
   const contentBytes = textEncoder.encode(content);
@@ -128,6 +133,9 @@ function parsePrefixedSeed(
 
 /**
  * Parses a user seed string into a versioned Seed.
+ * - Explicit `v7:` selects the historic-motif slot-aware vexillological pipeline.
+ * - Explicit `v6:` selects the constructed vexillological geometry + neighborhood ink pipeline.
+ * - Explicit `v5:` selects the procedural field grammar.
  * - Explicit `v4:` prefix maps to v4 (1..256 UTF-8 bytes of content after trim + NFC).
  * - Explicit `v3:` prefix maps to v3 (1..256 UTF-8 bytes of content after trim + NFC).
  * - Bare decimal integers in 0..1000000 map to v1.
@@ -143,6 +151,18 @@ export function parseSeed(input: string): SeedResult {
 
   if (utf8Bytes.length === 0) {
     return { ok: false, error: 'Seed must not be empty.' };
+  }
+
+  if (normalized.startsWith('v7:')) {
+    return parsePrefixedSeed(normalized, 'v7');
+  }
+
+  if (normalized.startsWith('v6:')) {
+    return parsePrefixedSeed(normalized, 'v6');
+  }
+
+  if (normalized.startsWith('v5:')) {
+    return parsePrefixedSeed(normalized, 'v5');
   }
 
   if (normalized.startsWith('v4:')) {
@@ -171,11 +191,18 @@ export function parseSeed(input: string): SeedResult {
 }
 
 /**
- * Generates a random v2, v3, or v4 seed string prefixed with `v2:`, `v3:`, or `v4:`
+ * Generates a random seed string prefixed by its version
  * and 32 hex chars (16 random bytes).
  */
-export function createRandomSeed(version: 'v2' | 'v3' | 'v4' = 'v2'): string {
-  if (version !== 'v2' && version !== 'v3' && version !== 'v4') {
+export function createRandomSeed(version: 'v2' | 'v3' | 'v4' | 'v5' | 'v6' | 'v7' = 'v2'): string {
+  if (
+    version !== 'v2' &&
+    version !== 'v3' &&
+    version !== 'v4' &&
+    version !== 'v5' &&
+    version !== 'v6' &&
+    version !== 'v7'
+  ) {
     throw new RangeError(`Unsupported seed version: ${String(version)}`);
   }
   const bytes = new Uint8Array(16);
@@ -188,18 +215,23 @@ export function createRandomSeed(version: 'v2' | 'v3' | 'v4' = 'v2'): string {
 }
 
 /**
- * Hashes a v2, v3, or v4 seed string with SHA-256 and extracts the first 16 bytes
+ * Hashes a versioned string seed string with SHA-256 and extracts the first 16 bytes
  * as four little-endian unsigned 32-bit integers.
- * Historical v2 seeds hash `seed.value` unchanged; v3 and v4 seeds normalize with their `<version>:` namespace.
+ * Historical v2 seeds hash `seed.value` unchanged; later seeds normalize with their `<version>:` namespace.
  */
 export async function seedState(
-  seed: Extract<Seed, { version: 'v2' | 'v3' | 'v4' }>,
+  seed: Extract<Seed, { version: 'v2' | 'v3' | 'v4' | 'v5' | 'v6' | 'v7' }>,
 ): Promise<readonly [number, number, number, number]> {
   if (
-    (seed.version !== 'v2' && seed.version !== 'v3' && seed.version !== 'v4') ||
+    (seed.version !== 'v2' &&
+      seed.version !== 'v3' &&
+      seed.version !== 'v4' &&
+      seed.version !== 'v5' &&
+      seed.version !== 'v6' &&
+      seed.version !== 'v7') ||
     typeof seed.value !== 'string'
   ) {
-    throw new TypeError('seedState requires a v2, v3, or v4 seed.');
+    throw new TypeError('seedState requires a v2, v3, v4, v5, v6, or v7 seed.');
   }
 
   const prefix = `${seed.version}:`;

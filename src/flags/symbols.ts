@@ -1,6 +1,9 @@
-import type { CatalogEntry, LegacySymbolId, SymbolCatalog, SymbolGeometry } from './types.ts';
+import type { CatalogEntry, LegacySymbolId, SymbolCatalog, SymbolGeometry, SymbolId } from './types.ts';
 import { natureSymbols } from './symbols-nature.ts';
 import { heraldrySymbols } from './symbols-heraldry.ts';
+import { historicMotifs, type HistoricMotifId } from './symbols/historic.ts';
+
+export { historicMotifs, type HistoricMotifId };
 
 /**
  * Throws an Error if any symbol ID appears more than once across catalog collections.
@@ -165,16 +168,27 @@ const legacySymbolEntries = {
   },
 } as const satisfies Readonly<Record<LegacySymbolId, CatalogEntry>>;
 
-assertUniqueSymbolIds(legacySymbolEntries, natureSymbols, heraldrySymbols);
+assertUniqueSymbolIds(legacySymbolEntries, natureSymbols, heraldrySymbols, historicMotifs);
 
 /**
- * Combined motif catalog preserving literal key types across legacy, nature, and heraldry symbols.
+ * Combined motif catalog preserving literal key types across legacy, nature, heraldry, and historic symbols.
  */
 export const motifCatalog = {
   ...legacySymbolEntries,
   ...natureSymbols,
   ...heraldrySymbols,
+  ...historicMotifs,
 } as const satisfies Readonly<Record<string, CatalogEntry>>;
+
+/**
+ * Original 124 catalog motif IDs in their exact pre-historic order.
+ * Legacy v3 and v4 generators sample strictly from this list to preserve bit-identical output.
+ */
+export const legacyMotifIds: readonly SymbolId[] = [
+  ...(Object.keys(legacySymbolEntries) as SymbolId[]),
+  ...(Object.keys(natureSymbols) as SymbolId[]),
+  ...(Object.keys(heraldrySymbols) as SymbolId[]),
+];
 
 /**
  * Local monochrome SVG symbol catalog mapping each symbol ID to its SVG geometry.

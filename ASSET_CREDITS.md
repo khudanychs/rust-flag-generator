@@ -1,6 +1,6 @@
 # Asset Credits and License Verification
 
-All symbols in [src/flags/symbols.ts](src/flags/symbols.ts), [src/flags/symbols-nature.ts](src/flags/symbols-nature.ts), and [src/flags/symbols-heraldry.ts](src/flags/symbols-heraldry.ts) are stored locally as monochrome SVG path geometries (`motifCatalog` / `flagSymbols`) with no network access at runtime.
+All symbols in [src/flags/symbols.ts](src/flags/symbols.ts), [src/flags/symbols-nature.ts](src/flags/symbols-nature.ts), [src/flags/symbols-heraldry.ts](src/flags/symbols-heraldry.ts), and [src/flags/symbols/historic.ts](src/flags/symbols/historic.ts) are stored locally as monochrome SVG path geometries (`motifCatalog` / `flagSymbols`) with no network access at runtime.
 
 ## Source & Licensing Rules
 
@@ -56,6 +56,63 @@ Every catalog entry in `motifCatalog` must carry explicit `origin` provenance ma
   - Removed multi-color fills and strokes.
   - Carved widened negative-space cutout channels along interior overlapping boundaries (inner wing feathers, wing coverts, beak, tongue, brow, legs/talons, and feather/chest/tail detail lines) and enlarged the eye cutout so the silhouette and cutouts remain crisp in monochrome.
   - Combined into a single monochrome compound path (`fillRule: 'nonzero'`), shifted to `(0, 0)` with tight `0 0 534.5 571.5` `viewBox` and 3-decimal coordinate rounding.
+
+### `millrind`
+- **Original work**: *Millrind* (`millrind-by-paxed`)
+- **Author**: `paxed` (originally published on Openclipart, mirrored on FreeSVG.org)
+- **Source URL**: <https://freesvg.org/mill-rind2> (original Openclipart detail: <https://openclipart.org/detail/63571/millrind-by-paxed>)
+- **License**: Creative Commons Zero 1.0 Public Domain (`CC0-1.0`, <https://creativecommons.org/publicdomain/zero/1.0/>) — verified via the FreeSVG.org JSON-LD metadata (`Public domain (CC0 1.0)`) and embedded SVG RDF `cc:License` (`http://creativecommons.org/licenses/publicdomain/`).
+- **Modifications**:
+  - Removed XML/Inkscape/RDF metadata, group transforms, and `1px` strokes.
+  - Symmetrized the four splayed curved arms around the center, slightly widened the open rectangular central aperture (`31×27` in `100×160` space), and preserved clear separation between the arms for crisp `32px` legibility.
+  - Flattened into two local monochrome paths (`nonzero` arms + `evenodd` pierced hub) with tight `0 0 100 160` `viewBox`.
+
+### `cinquefoil`
+- **Original work**: *Floral shape* (*Cinquefoil*, `cinquefoil-by-paxed`)
+- **Author**: `paxed` (originally published on Openclipart, mirrored on FreeSVG.org)
+- **Source URL**: <https://freesvg.org/floral-shape> (original Openclipart detail: <https://openclipart.org/detail/63595/cinquefoil-by-paxed>)
+- **License**: Creative Commons Zero 1.0 Public Domain (`CC0-1.0`, <https://creativecommons.org/publicdomain/zero/1.0/>) — verified via the FreeSVG.org JSON-LD metadata (`Public domain (CC0 1.0)`) and embedded SVG RDF `cc:License` (`http://creativecommons.org/licenses/publicdomain/`).
+- **Modifications**:
+  - Removed XML/Inkscape/RDF metadata, yellow fill, and `1px` black stroke.
+  - Regularized exact 5-fold rotational symmetry of the barbed heraldic petals and slightly narrowed petal swell so all five petals retain wide, clearly readable inter-petal gaps at `32px`.
+  - Flattened into a single closed monochrome path (`fillRule: 'nonzero'`) normalized to tight `0 0 100 96.52` `viewBox`.
+
+### `chess-rook`
+- **Original work**: *Heraldic chess rook*
+- **Author**: `Marnanel` (Wikimedia Commons `User:Marnanel`; latest SVG revision uploaded by `Jpgibert`)
+- **Source URL**: <https://commons.wikimedia.org/wiki/File:Heraldic_chess_rook.svg>
+- **License**: Public Domain (`PD-self` — released into the public domain by the copyright holder) — verified via Wikimedia Commons `imageinfo`/`extmetadata` API (`LicenseShortName: "Public domain"`, `AttributionRequired: "false"`, `Copyrighted: "False"`) and file page `{{PD-self}}` template.
+- **Modifications**:
+  - Removed yellow fill, black outline strokes, and thin interior horizontal dividing strokes.
+  - Symmetrized the forked two-pronged heraldic rook head, waist, and base, and slightly accentuated the collar projections so the silhouette stays crisp at `32px`.
+  - Normalized to a single closed monochrome path (`fillRule: 'nonzero'`) with tight `0 0 69.42 100` `viewBox`.
+
+### `gothic-quatrefoil`
+- **Original work**: *Architectural or symbolic quatrefoil*
+- **Author**: `AnonMoos` (PostScript/PNG source and SVG revision; first SVG uploaded by `Amada44`)
+- **Source URL**: <https://commons.wikimedia.org/wiki/File:Quatrefoil-Architectural-alternate.svg>
+- **License**: Public Domain (`PD-user|AnonMoos`) — verified via Wikimedia Commons `imageinfo`/`extmetadata` API (`LicenseShortName: "Public domain"`, `AttributionRequired: "false"`, `Copyrighted: "False"`) and file page `{{PD-user|AnonMoos}}` template.
+- **Modifications**:
+  - Replaced the thin double-ring construction and white-filled masking circles with a single bold architectural quatrefoil outline featuring four sharp inward gothic cusps and a true transparent inner void.
+  - Emitted as a single monochrome compound circular-arc path (`fillRule: 'evenodd'`) normalized to tight `0 0 100 100` `viewBox`.
+
+### `plowshare`
+- **Original work**: *Coa Illustration Elements Tool Plowshare* (after *Scheibler Armorial*, c. 1450)
+- **Author**: `Vigil Raber` (historical armorial artwork; SVG vectorization uploaded by `PapaRappa97`)
+- **Source URL**: <https://commons.wikimedia.org/wiki/File:Coa_Illustration_Elements_Tool_Plowshare.svg>
+- **License**: Public Domain (`PD-old-70-1923`) — verified via Wikimedia Commons `imageinfo`/`extmetadata` API (`LicenseShortName: "Public domain"`, `AttributionRequired: "false"`, `Copyrighted: "False"`) and file page `{{PD-old-70-1923}}` template.
+- **Modifications**:
+  - Removed clip-path, group wrappers, and `#f3f3f3` interior linework/shading overlays.
+  - Converted the Scheibler Armorial outer contour directly into a single solid bold monochrome silhouette (`fillRule: 'nonzero'`) normalized to tight `0 0 56.97 100` `viewBox`.
+
+### `bar-knot`
+- **Original work**: *Bar knot: basic decorative Celtic/pseudo-Celtic linear knotwork*
+- **Author**: `Tintazul` (original PNG; PostScript/SVG vectorization by `AnonMoos`)
+- **Source URL**: <https://commons.wikimedia.org/wiki/File:Bar-knot-basic-decorative.svg>
+- **License**: Public Domain (`PD-user|AnonMoos`) — verified via Wikimedia Commons `imageinfo`/`extmetadata` API (`LicenseShortName: "Public domain"`, `AttributionRequired: "false"`, `Copyrighted: "False"`) and file page `{{PD-user|AnonMoos}}` template.
+- **Modifications**:
+  - Expanded `<use>` loop definitions and converted the stroked white-with-black-outline interlace into filled monochrome bands (`fillRule: 'nonzero'`) with no strokes or white masks.
+  - Widened the open passages at all 17 alternating over/under crossings so woven band crossings remain clearly readable at `32px`, mitered the rectangular outer frame corners, and normalized to tight `0 0 213.92 100` `viewBox`.
 
 ## Original Geometric, Nature, and Heraldry Symbols
 

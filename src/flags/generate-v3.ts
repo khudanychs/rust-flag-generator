@@ -7,7 +7,7 @@ import {
   type ResolveV3Colors,
 } from './compositions.ts';
 import { Xoshiro128StarStar, seedState, type V3Seed } from './seed.ts';
-import { motifCatalog } from './symbols.ts';
+import { legacyMotifIds, motifCatalog } from './symbols.ts';
 import type { FlagDesign, FlagSize, SymbolFamily, SymbolId } from './types.ts';
 
 export type { ResolveV3Colors } from './compositions.ts';
@@ -34,7 +34,7 @@ const EMBLEM_COMPOSITIONS = V3_COMPOSITIONS.filter((c) => c.slotType !== null);
 const NO_EMBLEM_PERCENT = 16;
 
 function getCatalogIds(): readonly SymbolId[] {
-  return Object.keys(motifCatalog) as SymbolId[];
+  return legacyMotifIds;
 }
 
 function getCompatibleCompositions(

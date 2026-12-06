@@ -1,0 +1,401 @@
+{
+  "frozenBeforeV6": true,
+  "canonicalSize": {
+    "width": 768,
+    "height": 512
+  },
+  "reproducedV5Defects": {
+    "v5:review-study-0": {
+      "compositionId": "pale/step/paired/horizontal/plain",
+      "defect": "staircase step contour colliding with vertical pale and broken paired stripe",
+      "svgHash": "296451790a8651f1dfb23f36a0093c7634e3f2b5956fe52c60d3842aa592260e"
+    },
+    "v5:review-study-2": {
+      "compositionId": "pale/peak/band/horizontal/plain",
+      "defect": "splayed peak arms merging arbitrarily with vertical pale",
+      "svgHash": "a0c39650a6e56b755cefcb580999432032d52f5aea13b7204a7aeb3bd79a43e3"
+    },
+    "v5:review-study-5": {
+      "compositionId": "halves/peak/band/horizontal/plain",
+      "defect": "kink at vertical dividing line where peak apex does not align with seam",
+      "svgHash": "6c60fac5d522e2c016c1a278d30165262ffe037cd07c3bc7114aa7d53e4755f7"
+    }
+  },
+  "baselineFingerprints": {
+    "v2:15": "1b4bad69d3bbe7c5f937b37b41acb4e451d8d35f7d34abf0f8f2166736d05aa2",
+    "Czechia": "a77bf49a318b64f3fa66db5b7f4cab418a1146b534183ed4169b57d3e48a6ec5",
+    "v3:1": "5149e8b56585f102680cdd41b692bd370c9167ed0d8ced7cd5c25b47bf9cfd96",
+    "v3:3": "06de66702d292db96042a6bf1cf2188dc8a5b3eddce6cc5fc6636e04ad2270a9",
+    "v4:baseline-1": "7778caadfe48e151d3dc81ef705bd0f3f5c963dd989765338c8682e501998200",
+    "v4:reserve-2": "3b9f44cc0cd30824ce4a5b116e2af1d7f2c585bfa614cb7d17829a70559098b8",
+    "v4:review-study-0": "741351dd43e4d3b6e15fce304dd037d230d76dcde038108ec19f8c4813fd860c",
+    "v5:review-study-0": "296451790a8651f1dfb23f36a0093c7634e3f2b5956fe52c60d3842aa592260e",
+    "v5:review-study-2": "a0c39650a6e56b755cefcb580999432032d52f5aea13b7204a7aeb3bd79a43e3",
+    "v5:review-study-5": "6c60fac5d522e2c016c1a278d30165262ffe037cd07c3bc7114aa7d53e4755f7",
+    "v5:keep-me": "95bfb118f73c87701ed31be0006abd8c9371a31028ba847050d8c4ca4cfe1236",
+    "v5:baseline-1": "4ce4b18895e21349719e8155b4e1eab1cd0d84ff6adc0b2e7f685a1ec2f27760"
+  },
+  "seriesSpec": {
+    "measurementPrefix": "bench-s",
+    "measurementRounds": 30,
+    "tuningComparisonSuffixes": [
+      "cmp-tune-0",
+      "cmp-tune-1",
+      "cmp-tune-2",
+      "cmp-tune-3",
+      "cmp-tune-4",
+      "cmp-tune-5",
+      "cmp-tune-6",
+      "cmp-tune-7",
+      "cmp-tune-8",
+      "cmp-tune-9",
+      "cmp-tune-10",
+      "cmp-tune-11",
+      "cmp-tune-12",
+      "cmp-tune-13",
+      "cmp-tune-14",
+      "cmp-tune-15",
+      "cmp-tune-16",
+      "cmp-tune-17",
+      "cmp-tune-18",
+      "cmp-tune-19",
+      "cmp-tune-20",
+      "cmp-tune-21",
+      "cmp-tune-22",
+      "cmp-tune-23",
+      "cmp-tune-24",
+      "cmp-tune-25",
+      "cmp-tune-26"
+    ],
+    "holdoutComparisonSuffixes": [
+      "cmp-holdout-0",
+      "cmp-holdout-1",
+      "cmp-holdout-2",
+      "cmp-holdout-3",
+      "cmp-holdout-4",
+      "cmp-holdout-5",
+      "cmp-holdout-6",
+      "cmp-holdout-7",
+      "cmp-holdout-8",
+      "cmp-holdout-9",
+      "cmp-holdout-10",
+      "cmp-holdout-11",
+      "cmp-holdout-12",
+      "cmp-holdout-13",
+      "cmp-holdout-14",
+      "cmp-holdout-15",
+      "cmp-holdout-16",
+      "cmp-holdout-17",
+      "cmp-holdout-18",
+      "cmp-holdout-19",
+      "cmp-holdout-20",
+      "cmp-holdout-21",
+      "cmp-holdout-22",
+      "cmp-holdout-23",
+      "cmp-holdout-24",
+      "cmp-holdout-25",
+      "cmp-holdout-26",
+      "cmp-holdout-27",
+      "cmp-holdout-28",
+      "cmp-holdout-29",
+      "cmp-holdout-30",
+      "cmp-holdout-31",
+      "cmp-holdout-32",
+      "cmp-holdout-33",
+      "cmp-holdout-34",
+      "cmp-holdout-35",
+      "cmp-holdout-36",
+      "cmp-holdout-37",
+      "cmp-holdout-38",
+      "cmp-holdout-39",
+      "cmp-holdout-40",
+      "cmp-holdout-41",
+      "cmp-holdout-42",
+      "cmp-holdout-43",
+      "cmp-holdout-44",
+      "cmp-holdout-45",
+      "cmp-holdout-46",
+      "cmp-holdout-47",
+      "cmp-holdout-48",
+      "cmp-holdout-49",
+      "cmp-holdout-50",
+      "cmp-holdout-51",
+      "cmp-holdout-52",
+      "cmp-holdout-53"
+    ],
+    "holdoutRoundSeedPrefix": "blind-holdout-r2"
+  },
+  "baselineMetrics": {
+    "v4": {
+      "version": "v4",
+      "rounds": 30,
+      "totalFlags": 270,
+      "candidatesConsumed": 1765,
+      "elapsedMs": 448,
+      "uniqueCompositions": 33,
+      "uniqueMotifs": 91,
+      "plainCount": 98,
+      "structureRepeats": 149,
+      "families": {
+        "center-emblem": 25,
+        "bordered": 23,
+        "diagonal": 35,
+        "wedge": 31,
+        "cross": 33,
+        "saltire": 28,
+        "canton": 34,
+        "hoist-emblem": 25,
+        "divided": 36
+      }
+    },
+    "v5": {
+      "version": "v5",
+      "rounds": 30,
+      "totalFlags": 270,
+      "candidatesConsumed": 456,
+      "elapsedMs": 1200,
+      "uniqueCompositions": 116,
+      "uniqueMotifs": 13,
+      "plainCount": 132,
+      "structureRepeats": 67,
+      "families": {
+        "wedge": 58,
+        "diagonal": 72,
+        "cross": 32,
+        "divided": 91,
+        "canton": 8,
+        "saltire": 3,
+        "center-emblem": 3,
+        "hoist-emblem": 1,
+        "bordered": 2
+      }
+    }
+  },
+  "v6Metrics": {
+    "version": "v6",
+    "rounds": 30,
+    "totalFlags": 270,
+    "candidatesConsumed": 414,
+    "elapsedMs": 1722,
+    "uniqueCompositions": 137,
+    "uniqueMotifs": 67,
+    "plainCount": 113,
+    "structureRepeats": 132,
+    "families": {
+      "diagonal": 32,
+      "cross": 32,
+      "canton": 27,
+      "saltire": 29,
+      "wedge": 44,
+      "hoist-emblem": 28,
+      "center-emblem": 25,
+      "bordered": 19,
+      "divided": 34
+    }
+  },
+  "batchEvidenceElapsedMs": 985,
+  "workerBlindReview": {
+    "note": "Worker-only blind visual review votes kept strictly separate from user IndexedDB review sessions.",
+    "round1": {
+      "prefix": "blind-holdout",
+      "gridsEvaluated": 8,
+      "flagsEvaluated": 72,
+      "byEdition": {
+        "v5": {
+          "grids": [
+            "C",
+            "D",
+            "E",
+            "F"
+          ],
+          "keep": 13,
+          "clash": 2,
+          "constructionDefect": 21,
+          "total": 36
+        },
+        "v6": {
+          "grids": [
+            "A",
+            "B",
+            "G",
+            "H"
+          ],
+          "keep": 31,
+          "clash": 5,
+          "constructionDefect": 0,
+          "total": 36
+        }
+      },
+      "actionTaken": "Tightened areCompetingSaturatedFields chromatic threshold (0.115 -> 0.070, hue-proximity guard) and neutral-anchored 3-clique triads, then repeated blind review on fresh series blind-holdout-r2."
+    },
+    "round2": {
+      "prefix": "blind-holdout-r2",
+      "gridsEvaluated": 8,
+      "flagsEvaluated": 72,
+      "byEdition": {
+        "v5": {
+          "grids": [
+            "B",
+            "D",
+            "G",
+            "H"
+          ],
+          "keep": 8,
+          "clash": 2,
+          "constructionDefect": 26,
+          "total": 36
+        },
+        "v6": {
+          "grids": [
+            "A",
+            "C",
+            "E",
+            "F"
+          ],
+          "keep": 35,
+          "clash": 1,
+          "constructionDefect": 0,
+          "total": 36
+        }
+      },
+      "sheets": {
+        "A": {
+          "edition": "v6",
+          "roundIndex": 2,
+          "cardSheet": "test-output/design-review/blind-grid-A-card.png",
+          "thumbSheet32px": "test-output/design-review/blind-grid-A-32px.png",
+          "seeds": [
+            "v6:blind-holdout-r2-16",
+            "v6:blind-holdout-r2-19",
+            "v6:blind-holdout-r2-21",
+            "v6:blind-holdout-r2-15",
+            "v6:blind-holdout-r2-27",
+            "v6:blind-holdout-r2-20",
+            "v6:blind-holdout-r2-22",
+            "v6:blind-holdout-r2-23",
+            "v6:blind-holdout-r2-24"
+          ]
+        },
+        "B": {
+          "edition": "v5",
+          "roundIndex": 4,
+          "cardSheet": "test-output/design-review/blind-grid-B-card.png",
+          "thumbSheet32px": "test-output/design-review/blind-grid-B-32px.png",
+          "seeds": [
+            "v5:blind-holdout-r2-43",
+            "v5:blind-holdout-r2-46",
+            "v5:blind-holdout-r2-40",
+            "v5:blind-holdout-r2-41",
+            "v5:blind-holdout-r2-42",
+            "v5:blind-holdout-r2-48",
+            "v5:blind-holdout-r2-49",
+            "v5:blind-holdout-r2-50",
+            "v5:blind-holdout-r2-39"
+          ]
+        },
+        "C": {
+          "edition": "v6",
+          "roundIndex": 4,
+          "cardSheet": "test-output/design-review/blind-grid-C-card.png",
+          "thumbSheet32px": "test-output/design-review/blind-grid-C-32px.png",
+          "seeds": [
+            "v6:blind-holdout-r2-45",
+            "v6:blind-holdout-r2-39",
+            "v6:blind-holdout-r2-42",
+            "v6:blind-holdout-r2-50",
+            "v6:blind-holdout-r2-40",
+            "v6:blind-holdout-r2-53",
+            "v6:blind-holdout-r2-44",
+            "v6:blind-holdout-r2-37",
+            "v6:blind-holdout-r2-38"
+          ]
+        },
+        "D": {
+          "edition": "v5",
+          "roundIndex": 3,
+          "cardSheet": "test-output/design-review/blind-grid-D-card.png",
+          "thumbSheet32px": "test-output/design-review/blind-grid-D-32px.png",
+          "seeds": [
+            "v5:blind-holdout-r2-34",
+            "v5:blind-holdout-r2-25",
+            "v5:blind-holdout-r2-38",
+            "v5:blind-holdout-r2-33",
+            "v5:blind-holdout-r2-29",
+            "v5:blind-holdout-r2-36",
+            "v5:blind-holdout-r2-37",
+            "v5:blind-holdout-r2-30",
+            "v5:blind-holdout-r2-31"
+          ]
+        },
+        "E": {
+          "edition": "v6",
+          "roundIndex": 1,
+          "cardSheet": "test-output/design-review/blind-grid-E-card.png",
+          "thumbSheet32px": "test-output/design-review/blind-grid-E-32px.png",
+          "seeds": [
+            "v6:blind-holdout-r2-1",
+            "v6:blind-holdout-r2-6",
+            "v6:blind-holdout-r2-2",
+            "v6:blind-holdout-r2-3",
+            "v6:blind-holdout-r2-5",
+            "v6:blind-holdout-r2-7",
+            "v6:blind-holdout-r2-10",
+            "v6:blind-holdout-r2-14",
+            "v6:blind-holdout-r2-0"
+          ]
+        },
+        "F": {
+          "edition": "v6",
+          "roundIndex": 3,
+          "cardSheet": "test-output/design-review/blind-grid-F-card.png",
+          "thumbSheet32px": "test-output/design-review/blind-grid-F-32px.png",
+          "seeds": [
+            "v6:blind-holdout-r2-30",
+            "v6:blind-holdout-r2-31",
+            "v6:blind-holdout-r2-29",
+            "v6:blind-holdout-r2-34",
+            "v6:blind-holdout-r2-35",
+            "v6:blind-holdout-r2-32",
+            "v6:blind-holdout-r2-33",
+            "v6:blind-holdout-r2-36",
+            "v6:blind-holdout-r2-28"
+          ]
+        },
+        "G": {
+          "edition": "v5",
+          "roundIndex": 2,
+          "cardSheet": "test-output/design-review/blind-grid-G-card.png",
+          "thumbSheet32px": "test-output/design-review/blind-grid-G-32px.png",
+          "seeds": [
+            "v5:blind-holdout-r2-14",
+            "v5:blind-holdout-r2-11",
+            "v5:blind-holdout-r2-23",
+            "v5:blind-holdout-r2-13",
+            "v5:blind-holdout-r2-16",
+            "v5:blind-holdout-r2-19",
+            "v5:blind-holdout-r2-18",
+            "v5:blind-holdout-r2-24",
+            "v5:blind-holdout-r2-10"
+          ]
+        },
+        "H": {
+          "edition": "v5",
+          "roundIndex": 1,
+          "cardSheet": "test-output/design-review/blind-grid-H-card.png",
+          "thumbSheet32px": "test-output/design-review/blind-grid-H-32px.png",
+          "seeds": [
+            "v5:blind-holdout-r2-6",
+            "v5:blind-holdout-r2-0",
+            "v5:blind-holdout-r2-9",
+            "v5:blind-holdout-r2-5",
+            "v5:blind-holdout-r2-2",
+            "v5:blind-holdout-r2-7",
+            "v5:blind-holdout-r2-8",
+            "v5:blind-holdout-r2-3",
+            "v5:blind-holdout-r2-1"
+          ]
+        }
+      }
+    }
+  }
+}
