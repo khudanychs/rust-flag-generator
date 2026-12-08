@@ -88,8 +88,14 @@ export const celestial = {
       viewBox: { x: 0, y: 0, width: 96, height: 78 },
       paths: [
         {
-          d: 'M 4 68 L 92 68 L 96 78 L 0 78 Z M 10 58 L 86 58 L 90 65 L 6 65 Z M 14 58 A 34 34 0 0 1 48 24 L 48 30 A 28 28 0 0 0 20 58 Z M 44 58 L 44 0 L 84 58 Z M 50 51 L 50 17 L 73 51 Z',
+          // Gnomon with triangular cutout uses evenodd independently of the quadrant arc; overlaps plinth 1px to avoid AA seam.
+          d: 'M 44 59 L 44 0 L 84 58 L 84 59 Z M 50 51 L 50 17 L 73 51 Z',
           fillRule: 'evenodd',
+        },
+        {
+          // Base, plinth, and quadrant arc use nonzero so the arc joins the gnomon solidly without knockout.
+          d: 'M 4 68 L 92 68 L 96 78 L 0 78 Z M 10 58 L 86 58 L 90 65 L 6 65 Z M 14 58 A 34 34 0 0 1 48 24 L 48 30 A 28 28 0 0 0 20 58 Z',
+          fillRule: 'nonzero',
         },
       ],
     },

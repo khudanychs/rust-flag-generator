@@ -4,7 +4,8 @@ export type V4Seed = Readonly<{ version: 'v4'; value: string }>;
 export type V5Seed = Readonly<{ version: 'v5'; value: string }>;
 export type V6Seed = Readonly<{ version: 'v6'; value: string }>;
 export type V7Seed = Readonly<{ version: 'v7'; value: string }>;
-export type ModernSeed = V4Seed | V5Seed | V6Seed | V7Seed;
+export type V8Seed = Readonly<{ version: 'v8'; value: string }>;
+export type ModernSeed = V4Seed | V5Seed | V6Seed | V7Seed | V8Seed;
 
 export type Seed =
   | { version: 'v1'; value: number }
@@ -112,7 +113,7 @@ export function createRng(
 
 function parsePrefixedSeed(
   normalized: string,
-  version: 'v3' | 'v4' | 'v5' | 'v6' | 'v7',
+  version: 'v3' | 'v4' | 'v5' | 'v6' | 'v7' | 'v8',
 ): SeedResult {
   const content = normalized.slice(version.length + 1);
   const contentBytes = textEncoder.encode(content);
@@ -133,6 +134,7 @@ function parsePrefixedSeed(
 
 /**
  * Parses a user seed string into a versioned Seed.
+ * - Explicit `v8:` selects the approved-catalog + silhouette-aware placement pipeline.
  * - Explicit `v7:` selects the historic-motif slot-aware vexillological pipeline.
  * - Explicit `v6:` selects the constructed vexillological geometry + neighborhood ink pipeline.
  * - Explicit `v5:` selects the procedural field grammar.
@@ -151,6 +153,10 @@ export function parseSeed(input: string): SeedResult {
 
   if (utf8Bytes.length === 0) {
     return { ok: false, error: 'Seed must not be empty.' };
+  }
+
+  if (normalized.startsWith('v8:')) {
+    return parsePrefixedSeed(normalized, 'v8');
   }
 
   if (normalized.startsWith('v7:')) {
@@ -194,14 +200,17 @@ export function parseSeed(input: string): SeedResult {
  * Generates a random seed string prefixed by its version
  * and 32 hex chars (16 random bytes).
  */
-export function createRandomSeed(version: 'v2' | 'v3' | 'v4' | 'v5' | 'v6' | 'v7' = 'v2'): string {
+export function createRandomSeed(
+  version: 'v2' | 'v3' | 'v4' | 'v5' | 'v6' | 'v7' | 'v8' = 'v2',
+): string {
   if (
     version !== 'v2' &&
     version !== 'v3' &&
     version !== 'v4' &&
     version !== 'v5' &&
     version !== 'v6' &&
-    version !== 'v7'
+    version !== 'v7' &&
+    version !== 'v8'
   ) {
     throw new RangeError(`Unsupported seed version: ${String(version)}`);
   }
@@ -220,7 +229,7 @@ export function createRandomSeed(version: 'v2' | 'v3' | 'v4' | 'v5' | 'v6' | 'v7
  * Historical v2 seeds hash `seed.value` unchanged; later seeds normalize with their `<version>:` namespace.
  */
 export async function seedState(
-  seed: Extract<Seed, { version: 'v2' | 'v3' | 'v4' | 'v5' | 'v6' | 'v7' }>,
+  seed: Extract<Seed, { version: 'v2' | 'v3' | 'v4' | 'v5' | 'v6' | 'v7' | 'v8' }>,
 ): Promise<readonly [number, number, number, number]> {
   if (
     (seed.version !== 'v2' &&
@@ -228,10 +237,11 @@ export async function seedState(
       seed.version !== 'v4' &&
       seed.version !== 'v5' &&
       seed.version !== 'v6' &&
-      seed.version !== 'v7') ||
+      seed.version !== 'v7' &&
+      seed.version !== 'v8') ||
     typeof seed.value !== 'string'
   ) {
-    throw new TypeError('seedState requires a v2, v3, v4, v5, v6, or v7 seed.');
+    throw new TypeError('seedState requires a v2, v3, v4, v5, v6, v7, or v8 seed.');
   }
 
   const prefix = `${seed.version}:`;

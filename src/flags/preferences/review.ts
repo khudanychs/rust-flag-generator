@@ -1,10 +1,16 @@
 import { generateFlagV5 } from '../generate-v5.ts';
 import { generateFlagV6, generateModernFlag } from '../generate-v6.ts';
 import { generateHistoricFlag, HISTORIC_MOTIF_IDS } from '../generate-v7.ts';
-import { similarStructure, structureKey } from '../structure.ts';
-import { generateFlagV4 } from '../generate-v4.ts';
+import { generateFlagV8, V8_RESERVE_SEEDS } from '../generate-v8.ts';
+import {
+  COMPOSITION_SIMILARITY_THRESHOLD,
+  compositionDistance,
+  similarStructure,
+  structureKey,
+} from '../structure.ts';
+import { generateFlagV4, type V4Design } from '../generate-v4.ts';
 import { renderFlagSvg } from '../render.ts';
-import { createRandomSeed, parseSeed, type ModernSeed, type V7Seed } from '../seed.ts';
+import { createRandomSeed, parseSeed, type ModernSeed, type V7Seed, type V8Seed } from '../seed.ts';
 import { flagSymbols, historicMotifs, type HistoricMotifId } from '../symbols.ts';
 import type { FlagSize, SymbolId } from '../types.ts';
 import { areV4VisualsSimilar, type V4VisualSignature } from '../v4/quality.ts';
@@ -13,7 +19,7 @@ import { extractPreferenceFeatures, fitPreferences, MIN_RELIABLE_COMPARABLE_ROUN
 export const REVIEW_SCHEMA_VERSION = 1 as const;
 export const REVIEW_TARGET_APPROVALS = 100 as const;
 export const REVIEW_ROUND_SIZE = 9 as const;
-export const REVIEW_GENERATOR_REVISION = 'v7-1';
+export const REVIEW_GENERATOR_REVISION = 'v8-1';
 
 const REVIEW_CANONICAL_SIZE: FlagSize = { width: 768, height: 512 };
 const GEOMETRIC_QUOTA = 3;
@@ -23,6 +29,20 @@ const HISTORIC_MIN_PER_ROUND = 1;
 const HISTORIC_MAX_PER_ROUND = 2;
 const HISTORIC_ATTEMPTS_PER_SLOT = 32;
 const DEFAULT_MAX_CANDIDATES = 180;
+const V8_INITIAL_POOL_TARGET = 27;
+const MAX_CACHED_SIGNATURES = 512;
+
+const recentSignatureCache = new Map<string, V4VisualSignature>();
+
+function cacheCardSignature(svgHash: string, signature: V4VisualSignature): void {
+  if (recentSignatureCache.size >= MAX_CACHED_SIGNATURES) {
+    const oldestKey = recentSignatureCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      recentSignatureCache.delete(oldestKey);
+    }
+  }
+  recentSignatureCache.set(svgHash, signature);
+}
 
 const textEncoder = new TextEncoder();
 
@@ -50,6 +70,8 @@ export type ReviewSession = Readonly<{
   rounds: readonly ReviewRound[];
 }>;
 
+export type ReviewSelectionMode = 'baseline' | 'candidate';
+
 export type DrawReviewRoundOptions = Readonly<{
   maxCandidates?: number;
   maxHistoricCandidates?: number;
@@ -58,6 +80,9 @@ export type DrawReviewRoundOptions = Readonly<{
   generateV4?: typeof generateFlagV4;
   generateV6?: typeof generateFlagV6;
   generateV7?: typeof generateHistoricFlag;
+  generateV8?: (seed: V8Seed, size: FlagSize) => Promise<V4Design>;
+  v8ReserveSeeds?: readonly V8Seed[];
+  selectionMode?: ReviewSelectionMode;
   random?: () => number;
 }>;
 
@@ -91,7 +116,7 @@ function defaultRandomFloat(): number {
 }
 
 function createDefaultSeed(): ModernSeed {
-  return { version: 'v6', value: createRandomSeed('v6') };
+  return { version: 'v8', value: createRandomSeed('v8') };
 }
 
 function createDefaultHistoricSeed(): V7Seed {
@@ -209,17 +234,59 @@ export async function hashSvg(svg: string): Promise<string> {
   return hex;
 }
 
+async function resolveRecentSignatures(
+  cards: readonly ReviewCard[],
+  signal: AbortSignal | undefined,
+  generateV8Fn: (seed: V8Seed, size: FlagSize) => Promise<V4Design>,
+): Promise<V4VisualSignature[]> {
+  const sigs: V4VisualSignature[] = [];
+  for (const card of cards) {
+    throwIfAborted(signal);
+    const cached = recentSignatureCache.get(card.svgHash);
+    if (cached) {
+      sigs.push(cached);
+      continue;
+    }
+    try {
+      const design =
+        card.seed.version === 'v8'
+          ? await generateV8Fn(card.seed, REVIEW_CANONICAL_SIZE)
+          : await generateModernFlag(card.seed, REVIEW_CANONICAL_SIZE);
+      throwIfAborted(signal);
+      cacheCardSignature(card.svgHash, design.visualSignature);
+      sigs.push(design.visualSignature);
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') throw err;
+      // Synthetic cards without live generator backing fall back to structureKey checks.
+    }
+  }
+  return sigs;
+}
+
+function extractCardFamily(card: ReviewCard): string | null {
+  for (const [key, value] of Object.entries(card.features)) {
+    if (key.startsWith('compFamily:') && value === 1) {
+      return key.slice('compFamily:'.length);
+    }
+  }
+  return null;
+}
+
 /**
  * Draws a shuffled round of 9 structurally distinct flags at 768x512:
  * 3 purely geometric (0 symbol layers), 3 single-motif (1 symbol layer), and 3 free.
- * Under default sampling, targets 1-2 historic (`v7:`) flags in single-motif slots,
- * rotating toward the least-shown historic motifs independently of prior votes and
- * gracefully falling back to normal `v6` cards if historic candidates run short.
+ *
+ * Under default `v8` sampling, draws strictly vote-independently from the 64-symbol
+ * active catalog (the 3 approved historic motifs appear naturally with no forced minimum
+ * quota), screening candidates within a bounded budget (including deterministic reserves)
+ * using `compositionDistance` to minimize structural near-duplicates both within each
+ * round and across adjacent rounds.
+ *
  * Excludes any seed or SVG hash already present in `session`.
  */
 export async function drawReviewRound(
   session: ReviewSession,
-  signal: AbortSignal,
+  signal?: AbortSignal,
   options?: DrawReviewRoundOptions,
 ): Promise<ReviewRound> {
   throwIfAborted(signal);
@@ -241,11 +308,11 @@ export async function drawReviewRound(
   const generateV4 = options?.generateV4 ?? generateFlagV4;
   const generateV6 = options?.generateV6 ?? generateFlagV6;
   const generateV7 = options?.generateV7 ?? generateHistoricFlag;
+  const generateV8 = options?.generateV8 ?? generateFlagV8;
+  const v8Reserves = options?.v8ReserveSeeds ?? V8_RESERVE_SEEDS;
   const random = options?.random ?? defaultRandomFloat;
   const useHistoricTargeting =
-    options?.createSeed === undefined ||
-    options?.createHistoricSeed !== undefined ||
-    options?.generateV7 !== undefined;
+    options?.createHistoricSeed !== undefined || options?.generateV7 !== undefined;
 
   const existingRoundIds = new Set<string>();
   const seenSeeds = new Set<string>();
@@ -277,6 +344,326 @@ export async function drawReviewRound(
   const freeCards: ReviewCard[] = [];
   const triedSeeds = new Set<string>();
   let totalAttempts = 0;
+
+  // Peek first seed only when needed to detect custom v8 seed factories without wasting a call.
+  let prefetchedSeed: ModernSeed | null = null;
+  let useV8CandidateMode = false;
+  if (!useHistoricTargeting && options?.selectionMode !== 'baseline') {
+    if (options?.selectionMode === 'candidate' || options?.createSeed === undefined) {
+      useV8CandidateMode = true;
+    } else if (maxCandidates > 0) {
+      prefetchedSeed = createSeed();
+      useV8CandidateMode = prefetchedSeed.version === 'v8';
+    }
+  }
+
+  const nextPrimarySeed = (): ModernSeed => {
+    if (prefetchedSeed !== null) {
+      const s = prefetchedSeed;
+      prefetchedSeed = null;
+      return s;
+    }
+    return createSeed();
+  };
+
+  const generateForSeed = (seed: ModernSeed): Promise<V4Design> => {
+    if (seed.version === 'v8') return generateV8(seed, REVIEW_CANONICAL_SIZE);
+    if (seed.version === 'v7') return generateV7(seed, REVIEW_CANONICAL_SIZE);
+    if (seed.version === 'v6') return generateV6(seed, REVIEW_CANONICAL_SIZE);
+    if (seed.version === 'v5') return generateFlagV5(seed, REVIEW_CANONICAL_SIZE);
+    return generateV4(seed, REVIEW_CANONICAL_SIZE);
+  };
+
+  if (useV8CandidateMode) {
+    type PoolCandidate = Readonly<{
+      card: ReviewCard;
+      family: string;
+      visualSignature: V4VisualSignature;
+      structure: string;
+      symbolLayerCount: number;
+    }>;
+
+    const recentSignatures = await resolveRecentSignatures(recent, signal, generateV8);
+    const prevRoundFamilyCounts = new Map<string, number>();
+    const prevRoundBaseCounts = new Map<string, number>();
+    const prevRound = session.rounds[session.rounds.length - 1];
+    if (prevRound) {
+      for (const card of prevRound.cards) {
+        const fam = extractCardFamily(card);
+        if (fam) {
+          prevRoundFamilyCounts.set(fam, (prevRoundFamilyCounts.get(fam) ?? 0) + 1);
+        }
+        const baseId = card.compositionId.split('/')[0];
+        prevRoundBaseCounts.set(baseId, (prevRoundBaseCounts.get(baseId) ?? 0) + 1);
+      }
+    }
+
+    const reserveTail =
+      maxCandidates >= REVIEW_ROUND_SIZE * 2
+        ? Math.min(
+            v8Reserves.length,
+            Math.max(REVIEW_ROUND_SIZE + 6, Math.floor(maxCandidates * 0.2)),
+          )
+        : 0;
+    const primaryBudget = Math.max(0, maxCandidates - reserveTail);
+    const poolTarget = Math.min(primaryBudget, V8_INITIAL_POOL_TARGET);
+
+    const pool: PoolCandidate[] = [];
+    const poolUsed = new Set<number>();
+    const poolSvgHashes = new Set<string>();
+    let reserveCursor = 0;
+    let consecutivePrimaryDuplicates = 0;
+    const MAX_CONSECUTIVE_DUPLICATES = 6;
+
+    const trySampleSeed = async (
+      seed: ModernSeed,
+      isPrimary = true,
+    ): Promise<'added' | 'duplicate' | 'skipped'> => {
+      if (totalAttempts >= maxCandidates) return 'skipped';
+      throwIfAborted(signal);
+      totalAttempts++;
+
+      if (seenSeeds.has(seed.value) || triedSeeds.has(seed.value)) {
+        if (isPrimary) consecutivePrimaryDuplicates++;
+        return 'duplicate';
+      }
+      if (isPrimary) consecutivePrimaryDuplicates = 0;
+      triedSeeds.add(seed.value);
+
+      const design = await generateForSeed(seed);
+      throwIfAborted(signal);
+      if (design.redundantBorder) return 'skipped';
+
+      let symbolLayerCount = 0;
+      for (const layer of design.flag.layers) {
+        if (layer.kind === 'symbol') symbolLayerCount++;
+      }
+
+      const svg = renderFlagSvg(design.flag, flagSymbols);
+      const svgHash = await hashSvg(svg);
+      throwIfAborted(signal);
+
+      if (seenSvgHashes.has(svgHash) || poolSvgHashes.has(svgHash)) {
+        return 'skipped';
+      }
+
+      const structure = structureKey(design.visualSignature);
+      const features = extractPreferenceFeatures(design);
+      const card: ReviewCard = {
+        seed,
+        structure,
+        svgHash,
+        compositionId: design.compositionId,
+        motifIds: [...design.motifIds],
+        features,
+      };
+      poolSvgHashes.add(svgHash);
+      pool.push({
+        card,
+        family: design.compositionFamily,
+        visualSignature: design.visualSignature,
+        structure,
+        symbolLayerCount,
+      });
+      return 'added';
+    };
+
+    // Build an initial bounded candidate pool so each slot can pick the most structurally
+    // diverse composition instead of taking the first greedy match.
+    while (
+      totalAttempts < poolTarget &&
+      consecutivePrimaryDuplicates < MAX_CONSECUTIVE_DUPLICATES
+    ) {
+      await trySampleSeed(nextPrimarySeed(), true);
+    }
+
+    const pickBestCandidate = (
+      bucketPred: (cand: PoolCandidate) => boolean,
+      recentThreshold: number,
+      enforceRecentIds: boolean,
+    ): number | null => {
+      let bestIdx: number | null = null;
+      let bestUnusedFamily = -1;
+      let bestScore = -Infinity;
+
+      for (let i = 0; i < pool.length; i++) {
+        if (poolUsed.has(i)) continue;
+        const cand = pool[i];
+        if (!bucketPred(cand)) continue;
+        if (cand.card.motifIds.some((id) => roundMotifs.has(id))) continue;
+
+        const famCount = roundFamilyCounts.get(cand.family) ?? 0;
+        if (famCount >= 2) continue;
+
+        if (enforceRecentIds && recentIds.has(cand.card.compositionId)) continue;
+
+        let minRoundComp = Infinity;
+        let roundBlocked = false;
+        for (const sig of roundSignatures) {
+          if (areV4VisualsSimilar(cand.visualSignature, sig)) {
+            roundBlocked = true;
+            break;
+          }
+          const d = compositionDistance(cand.visualSignature, sig);
+          if (d < COMPOSITION_SIMILARITY_THRESHOLD) {
+            roundBlocked = true;
+            break;
+          }
+          if (d < minRoundComp) minRoundComp = d;
+        }
+        if (roundBlocked) continue;
+
+        let minRecentComp = Infinity;
+        let recentBlocked = false;
+        for (const sig of recentSignatures) {
+          const d = compositionDistance(cand.visualSignature, sig);
+          if (d < recentThreshold) {
+            recentBlocked = true;
+            break;
+          }
+          if (d < minRecentComp) minRecentComp = d;
+        }
+        if (recentBlocked) continue;
+
+        if (cand.symbolLayerCount > 1) {
+          const slots = cand.structure.split('/')[1];
+          if (repeatedSlots.has(slots) || repeatedSlots.has(cand.card.compositionId)) {
+            continue;
+          }
+        }
+
+        const unusedFamily = famCount === 0 ? 1 : 0;
+        const effectiveRound = roundSignatures.length === 0 ? 1 : minRoundComp;
+        const effectiveRecent = recentSignatures.length === 0 ? 1 : minRecentComp;
+        const baseId = cand.card.compositionId.split('/')[0];
+        const prevFamPenalty = (prevRoundFamilyCounts.get(cand.family) ?? 0) * 0.03;
+        const prevBasePenalty = (prevRoundBaseCounts.get(baseId) ?? 0) * 0.04;
+        const score =
+          Math.min(effectiveRound, effectiveRecent) +
+          0.3 * effectiveRound +
+          0.25 * effectiveRecent -
+          prevFamPenalty -
+          prevBasePenalty;
+
+        if (
+          unusedFamily > bestUnusedFamily ||
+          (unusedFamily === bestUnusedFamily && score > bestScore + 1e-12)
+        ) {
+          bestUnusedFamily = unusedFamily;
+          bestScore = score;
+          bestIdx = i;
+        }
+      }
+
+      return bestIdx;
+    };
+
+    const acceptCandidate = (idx: number, targetBucket: ReviewCard[]): void => {
+      poolUsed.add(idx);
+      const chosen = pool[idx];
+      seenSeeds.add(chosen.card.seed.value);
+      seenSvgHashes.add(chosen.card.svgHash);
+      cacheCardSignature(chosen.card.svgHash, chosen.visualSignature);
+      for (const id of chosen.card.motifIds) roundMotifs.add(id);
+      roundFamilyCounts.set(chosen.family, (roundFamilyCounts.get(chosen.family) ?? 0) + 1);
+      roundSignatures.push(chosen.visualSignature);
+      recentIds.add(chosen.card.compositionId);
+      recentKeys.push(chosen.structure);
+      if (chosen.symbolLayerCount > 1) {
+        repeatedSlots.add(chosen.structure.split('/')[1]);
+      }
+      targetBucket.push(chosen.card);
+    };
+
+    const slotSpecs: ReadonlyArray<{
+      bucket: ReviewCard[];
+      pred: (cand: PoolCandidate) => boolean;
+    }> = [
+      ...Array.from({ length: GEOMETRIC_QUOTA }, () => ({
+        bucket: geometricCards,
+        pred: (c: PoolCandidate) => c.symbolLayerCount === 0,
+      })),
+      ...Array.from({ length: SINGLE_MOTIF_QUOTA }, () => ({
+        bucket: singleMotifCards,
+        pred: (c: PoolCandidate) => c.symbolLayerCount === 1,
+      })),
+      ...Array.from({ length: FREE_QUOTA }, () => ({
+        bucket: freeCards,
+        pred: () => true,
+      })),
+    ];
+
+    for (const spec of slotSpecs) {
+      let picked = pickBestCandidate(spec.pred, COMPOSITION_SIMILARITY_THRESHOLD, true);
+
+      // Expand primary candidate search within primaryBudget if current pool had no strict match.
+      while (
+        picked === null &&
+        totalAttempts < primaryBudget &&
+        consecutivePrimaryDuplicates < MAX_CONSECUTIVE_DUPLICATES
+      ) {
+        const batchEnd = Math.min(primaryBudget, totalAttempts + 6);
+        while (
+          totalAttempts < batchEnd &&
+          consecutivePrimaryDuplicates < MAX_CONSECUTIVE_DUPLICATES
+        ) {
+          await trySampleSeed(nextPrimarySeed(), true);
+        }
+        picked = pickBestCandidate(spec.pred, COMPOSITION_SIMILARITY_THRESHOLD, true);
+      }
+
+      // Fall back to deterministic v8 reserve seeds within the remaining candidate budget.
+      while (picked === null && reserveCursor < v8Reserves.length && totalAttempts < maxCandidates) {
+        const reserveSeed = v8Reserves[reserveCursor++];
+        await trySampleSeed(reserveSeed, false);
+        picked = pickBestCandidate(spec.pred, COMPOSITION_SIMILARITY_THRESHOLD, true);
+      }
+
+      // Consume any leftover primary budget if reserves were exhausted or already seen.
+      while (
+        picked === null &&
+        totalAttempts < maxCandidates &&
+        consecutivePrimaryDuplicates < MAX_CONSECUTIVE_DUPLICATES
+      ) {
+        await trySampleSeed(nextPrimarySeed(), true);
+        picked = pickBestCandidate(spec.pred, COMPOSITION_SIMILARITY_THRESHOLD, true);
+      }
+
+      // If cross-round strictness exhausted the entire pool, relax cross-round spacing slightly
+      // while keeping strict within-round compositionDistance, emblem, and family guards.
+      if (picked === null) {
+        picked = pickBestCandidate(spec.pred, COMPOSITION_SIMILARITY_THRESHOLD * 0.65, false);
+      }
+
+      if (picked === null) {
+        break;
+      }
+      acceptCandidate(picked, spec.bucket);
+    }
+
+    if (
+      geometricCards.length < GEOMETRIC_QUOTA ||
+      singleMotifCards.length < SINGLE_MOTIF_QUOTA ||
+      freeCards.length < FREE_QUOTA
+    ) {
+      throw new Error(
+        `Could not draw ${REVIEW_ROUND_SIZE} unique review flags within ${maxCandidates} candidates ` +
+          `(collected ${geometricCards.length}/${GEOMETRIC_QUOTA} geometric, ` +
+          `${singleMotifCards.length}/${SINGLE_MOTIF_QUOTA} single-motif, ` +
+          `${freeCards.length}/${FREE_QUOTA} free). Please retry.`,
+      );
+    }
+
+    const cards = [...geometricCards, ...singleMotifCards, ...freeCards];
+    shuffleInPlace(cards, random);
+
+    return {
+      id: createRoundId(existingRoundIds),
+      cards,
+      selected: [],
+      status: 'draft',
+    };
+  }
 
   if (useHistoricTargeting) {
     const historicShownCounts = countHistoricDisplays(session);
@@ -448,20 +835,13 @@ export async function drawReviewRound(
       break;
     }
 
-    const seed = createSeed();
+    const seed = nextPrimarySeed();
     if (seenSeeds.has(seed.value) || triedSeeds.has(seed.value)) {
       continue;
     }
     triedSeeds.add(seed.value);
 
-    const design =
-      seed.version === 'v7'
-        ? await generateV7(seed, REVIEW_CANONICAL_SIZE)
-        : seed.version === 'v6'
-          ? await generateV6(seed, REVIEW_CANONICAL_SIZE)
-          : seed.version === 'v5'
-            ? await generateFlagV5(seed, REVIEW_CANONICAL_SIZE)
-            : await generateV4(seed, REVIEW_CANONICAL_SIZE);
+    const design = await generateForSeed(seed);
     throwIfAborted(signal);
     if (design.redundantBorder) continue;
 
@@ -490,12 +870,12 @@ export async function drawReviewRound(
     const structure = structureKey(design.visualSignature);
     const slots = structure.split('/')[1];
     if (
-      (seed.version === 'v5' || seed.version === 'v6' || seed.version === 'v7') &&
+      (seed.version === 'v5' || seed.version === 'v6' || seed.version === 'v7' || seed.version === 'v8') &&
       design.motifIds.some(id => roundMotifs.has(id))
     ) {
       continue;
     }
-    if (seed.version === 'v6' || seed.version === 'v7') {
+    if (seed.version === 'v6' || seed.version === 'v7' || seed.version === 'v8') {
       if ((roundFamilyCounts.get(design.compositionFamily) ?? 0) >= 2) continue;
       if (roundSignatures.some((sig) => areV4VisualsSimilar(design.visualSignature, sig))) continue;
     }
@@ -521,6 +901,7 @@ export async function drawReviewRound(
 
     seenSeeds.add(seed.value);
     seenSvgHashes.add(svgHash);
+    cacheCardSignature(svgHash, design.visualSignature);
     for (const id of design.motifIds) roundMotifs.add(id);
     roundFamilyCounts.set(design.compositionFamily, (roundFamilyCounts.get(design.compositionFamily) ?? 0) + 1);
     roundSignatures.push(design.visualSignature);
@@ -684,11 +1065,12 @@ export function validateReviewSessionJson(data: unknown): ValidateReviewSessionR
           (rawCard.seed.version !== 'v4' &&
             rawCard.seed.version !== 'v5' &&
             rawCard.seed.version !== 'v6' &&
-            rawCard.seed.version !== 'v7') ||
+            rawCard.seed.version !== 'v7' &&
+            rawCard.seed.version !== 'v8') ||
           typeof rawCard.seed.value !== 'string'
         ) {
           errors.push(
-            `${cardPrefix}.seed must have version "v4", "v5", "v6", or "v7" and a string value.`,
+            `${cardPrefix}.seed must have version "v4", "v5", "v6", "v7", or "v8" and a string value.`,
           );
         } else {
           const parsed = parseSeed(rawCard.seed.value);

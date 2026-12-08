@@ -1,6 +1,7 @@
 import { generateFlagV4, type V4Design } from './generate-v4.ts';
 import { generateFlagV5 } from './generate-v5.ts';
 import { generateHistoricFlag } from './generate-v7.ts';
+import { generateFlagV8 } from './generate-v8.ts';
 import { createRng, seedState, type ModernSeed, type V6Seed } from './seed.ts';
 import { motifCatalog } from './symbols.ts';
 import type { FlagSize } from './types.ts';
@@ -156,6 +157,7 @@ export async function generateFlagV6(seed: V6Seed, size: FlagSize): Promise<V4De
 }
 
 export function generateModernFlag(seed: ModernSeed, size: FlagSize): Promise<V4Design> {
+  if (seed.version === 'v8') return generateFlagV8(seed, size);
   if (seed.version === 'v7') return generateHistoricFlag(seed, size);
   if (seed.version === 'v6') return generateFlagV6(seed, size);
   if (seed.version === 'v5') return generateFlagV5(seed, size);

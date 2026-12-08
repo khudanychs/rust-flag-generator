@@ -1,5 +1,5 @@
 import type { FlagDesign, FlagSize, LegacyLayout, SymbolId } from './types.ts';
-import type { Seed, V3Seed, V4Seed, V6Seed, V7Seed, ModernSeed } from './seed.ts';
+import type { Seed, V3Seed, V4Seed, V6Seed, V7Seed, V8Seed, ModernSeed } from './seed.ts';
 import type { ResolveV3Colors } from './compositions.ts';
 import { renderFlagSvg, renderLegacyDesign } from './render.ts';
 import { flagSymbols } from './symbols.ts';
@@ -8,7 +8,13 @@ import { generateFlagV3, type V3Design } from './generate-v3.ts';
 import { generateFlagV5 } from './generate-v5.ts';
 import { generateFlagV6, V6_RESERVE_SEEDS } from './generate-v6.ts';
 import { generateHistoricFlag, V7_RESERVE_SEEDS } from './generate-v7.ts';
-import { similarStructure, structureKey } from './structure.ts';
+import { generateFlagV8, V8_RESERVE_SEEDS } from './generate-v8.ts';
+import {
+  areCompositionsSimilar,
+  compositionDistance,
+  similarStructure,
+  structureKey,
+} from './structure.ts';
 import { generateFlagV4, type V4Design } from './generate-v4.ts';
 import {
   areV4VisualsSimilar,
@@ -55,10 +61,12 @@ export type BatchSearchOptions = Readonly<{
   v4ReserveSeeds?: readonly V4Seed[];
   v6ReserveSeeds?: readonly V6Seed[];
   v7ReserveSeeds?: readonly V7Seed[];
+  v8ReserveSeeds?: readonly V8Seed[];
   generateV3?: (seed: V3Seed, size: FlagSize) => Promise<V3Design>;
   generateV4?: (seed: V4Seed, size: FlagSize) => Promise<V4Design>;
   generateV6?: (seed: V6Seed, size: FlagSize) => Promise<V4Design>;
   generateV7?: (seed: V7Seed, size: FlagSize) => Promise<V4Design>;
+  generateV8?: (seed: V8Seed, size: FlagSize) => Promise<V4Design>;
   resolveColors?: ResolveV3Colors;
 }>;
 
@@ -146,6 +154,7 @@ function formatSeedLabel(seed: Seed): string {
     case 'v5':
     case 'v6':
     case 'v7':
+    case 'v8':
       return seed.value.startsWith(seed.version + ':') ? seed.value : `${seed.version}:${seed.value}`;
   }
 }
@@ -249,6 +258,8 @@ type V4CandidateRank = Readonly<{
   structuralScore: CandidateScore;
   colorScore: number;
   minVisualDistance: number;
+  minCompositionDistance: number;
+  useCompositionRank: boolean;
 }>;
 
 type V4ColorHistory = {
@@ -342,18 +353,38 @@ function rankV4Candidate(
     }
   } else if (
     diversity.noMotifCount >=
-    (summary.seed.version === 'v5' ? 6 : summary.seed.version === 'v6' ? 4 : MAX_NO_MOTIF)
+    (summary.seed.version === 'v5'
+      ? 6
+      : summary.seed.version === 'v6' || summary.seed.version === 'v8'
+        ? 4
+        : MAX_NO_MOTIF)
   ) {
     return null;
   }
 
+  const isV8 = summary.seed.version === 'v8';
   const skeleton =
     summary.seed.version === 'v5' || summary.seed.version === 'v6' || summary.seed.version === 'v7'
       ? structureKey(summary.evalDesign.visualSignature)
       : null;
   let minVisualDistance = Infinity;
+  let minCompositionDistance = Infinity;
   for (const acceptedSig of acceptedSignatures) {
-    if ((skeleton && similarStructure(skeleton, structureKey(acceptedSig))) || areV4VisualsSimilar(summary.evalDesign.visualSignature, acceptedSig)) {
+    if (isV8) {
+      const compDist = compositionDistance(summary.evalDesign.visualSignature, acceptedSig);
+      if (
+        areCompositionsSimilar(summary.evalDesign.visualSignature, acceptedSig) ||
+        areV4VisualsSimilar(summary.evalDesign.visualSignature, acceptedSig)
+      ) {
+        return null;
+      }
+      if (compDist < minCompositionDistance) {
+        minCompositionDistance = compDist;
+      }
+    } else if (
+      (skeleton && similarStructure(skeleton, structureKey(acceptedSig))) ||
+      areV4VisualsSimilar(summary.evalDesign.visualSignature, acceptedSig)
+    ) {
       return null;
     }
     const distance = compareV4Visuals(summary.evalDesign.visualSignature, acceptedSig);
@@ -397,6 +428,8 @@ function rankV4Candidate(
     structuralScore,
     colorScore,
     minVisualDistance,
+    minCompositionDistance,
+    useCompositionRank: isV8,
   };
 }
 
@@ -404,6 +437,18 @@ function isBetterV4Rank(candidate: V4CandidateRank, best: V4CandidateRank | null
   if (!best) return true;
   if (candidate.structuralScore !== best.structuralScore) {
     return candidate.structuralScore > best.structuralScore;
+  }
+  if (candidate.useCompositionRank && best.useCompositionRank) {
+    if (Math.abs(candidate.minCompositionDistance - best.minCompositionDistance) > 0.04) {
+      return candidate.minCompositionDistance > best.minCompositionDistance;
+    }
+    if (candidate.colorScore !== best.colorScore) {
+      return candidate.colorScore > best.colorScore;
+    }
+    if (candidate.minCompositionDistance !== best.minCompositionDistance) {
+      return candidate.minCompositionDistance > best.minCompositionDistance;
+    }
+    return candidate.minVisualDistance > best.minVisualDistance;
   }
   if (candidate.colorScore !== best.colorScore) {
     return candidate.colorScore > best.colorScore;
@@ -419,24 +464,29 @@ async function* generateV4FlagBatch(
 ): AsyncGenerator<BatchFlag, void, undefined> {
   const rootSeed = request.rootSeed;
   const reserveSeeds: readonly ModernSeed[] =
-    rootSeed.version === 'v7'
-      ? options?.v7ReserveSeeds ?? V7_RESERVE_SEEDS
-      : rootSeed.version === 'v6'
-        ? options?.v6ReserveSeeds ?? V6_RESERVE_SEEDS
-        : rootSeed.version === 'v5'
-          ? V4_RESERVE_SEEDS.map(({ value }) => ({ version: 'v5' as const, value: 'v5:' + value.slice(3) }))
-          : options?.v4ReserveSeeds ?? V4_RESERVE_SEEDS;
+    rootSeed.version === 'v8'
+      ? options?.v8ReserveSeeds ?? V8_RESERVE_SEEDS
+      : rootSeed.version === 'v7'
+        ? options?.v7ReserveSeeds ?? V7_RESERVE_SEEDS
+        : rootSeed.version === 'v6'
+          ? options?.v6ReserveSeeds ?? V6_RESERVE_SEEDS
+          : rootSeed.version === 'v5'
+            ? V4_RESERVE_SEEDS.map(({ value }) => ({ version: 'v5' as const, value: 'v5:' + value.slice(3) }))
+            : options?.v4ReserveSeeds ?? V4_RESERVE_SEEDS;
   const legacyGenerator = options?.generateV4 ?? generateFlagV4;
   const v6Generator = options?.generateV6 ?? generateFlagV6;
   const v7Generator = options?.generateV7 ?? generateHistoricFlag;
+  const v8Generator = options?.generateV8 ?? generateFlagV8;
   const runGenerateV4 = (seed: ModernSeed, size: FlagSize) =>
-    seed.version === 'v7'
-      ? v7Generator(seed, size)
-      : seed.version === 'v6'
-        ? v6Generator(seed, size)
-        : seed.version === 'v5'
-          ? generateFlagV5(seed, size)
-          : legacyGenerator(seed, size);
+    seed.version === 'v8'
+      ? v8Generator(seed, size)
+      : seed.version === 'v7'
+        ? v7Generator(seed, size)
+        : seed.version === 'v6'
+          ? v6Generator(seed, size)
+          : seed.version === 'v5'
+            ? generateFlagV5(seed, size)
+            : legacyGenerator(seed, size);
   const isCanonicalSize = sameSize(request.size, EVAL_SIZE_3_2);
 
   throwIfAborted(signal);
@@ -486,13 +536,15 @@ async function* generateV4FlagBatch(
     }
     throwIfAborted(signal);
     const seed: ModernSeed =
-      rootSeed.version === 'v7'
-        ? { version: 'v7', value: 'v7:' + await sha256HexPrefix16('batch:v7|' + formatSeedLabel(rootSeed) + '|' + index) }
-        : rootSeed.version === 'v6'
-          ? { version: 'v6', value: 'v6:' + await sha256HexPrefix16('batch:v6|' + formatSeedLabel(rootSeed) + '|' + index) }
-          : rootSeed.version === 'v5'
-            ? { version: 'v5', value: 'v5:' + await sha256HexPrefix16('batch|' + formatSeedLabel(rootSeed) + '|' + index) }
-            : await deriveV4BatchSeed(rootSeed, index);
+      rootSeed.version === 'v8'
+        ? { version: 'v8', value: 'v8:' + await sha256HexPrefix16('batch:v8|' + formatSeedLabel(rootSeed) + '|' + index) }
+        : rootSeed.version === 'v7'
+          ? { version: 'v7', value: 'v7:' + await sha256HexPrefix16('batch:v7|' + formatSeedLabel(rootSeed) + '|' + index) }
+          : rootSeed.version === 'v6'
+            ? { version: 'v6', value: 'v6:' + await sha256HexPrefix16('batch:v6|' + formatSeedLabel(rootSeed) + '|' + index) }
+            : rootSeed.version === 'v5'
+              ? { version: 'v5', value: 'v5:' + await sha256HexPrefix16('batch|' + formatSeedLabel(rootSeed) + '|' + index) }
+              : await deriveV4BatchSeed(rootSeed, index);
     throwIfAborted(signal);
     const evalDesign = await runGenerateV4(seed, EVAL_SIZE_3_2);
     const summary = buildV4CandidateSummary(seed, evalDesign);
@@ -614,7 +666,8 @@ export async function* generateFlagBatch(
     request.rootSeed.version === 'v4' ||
     request.rootSeed.version === 'v5' ||
     request.rootSeed.version === 'v6' ||
-    request.rootSeed.version === 'v7'
+    request.rootSeed.version === 'v7' ||
+    request.rootSeed.version === 'v8'
   ) {
     yield* generateV4FlagBatch(
       { rootSeed: request.rootSeed, count: request.count, size: request.size },

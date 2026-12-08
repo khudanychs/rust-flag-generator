@@ -69,11 +69,11 @@ test('v7 seed parsing, random seed creation, hashing, and fabric seed namespaces
   assert.equal(parseSeed('v7:' + 'č'.repeat(128)).ok, true);
   assert.equal(parseSeed('v7:' + 'č'.repeat(129)).ok, false);
 
-  // Default createRandomSeed remains v2; startup / Generate random selector remains v6.
+  // Default createRandomSeed remains v2; startup / Generate random selector defaults to v8.
   assert.match(createRandomSeed(), /^v2:[0-9a-f]{32}$/);
   assert.match(createRandomSeed('v7'), /^v7:[0-9a-f]{32}$/);
   const generatedRandom = await selectRandomV4Seed([]);
-  assert.equal(generatedRandom.version, 'v6');
+  assert.equal(generatedRandom.version, 'v8');
 
   const stateV6 = await seedState({ version: 'v6', value: 'v6:same-token' });
   const stateV7 = await seedState({ version: 'v7', value: 'v7:same-token' });

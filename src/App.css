@@ -307,3 +307,9 @@ button:disabled {
     flex: 1 1 120px;
   }
 }
+
+.symbol-nav {
+  color: var(--text-h);
+  text-underline-offset: .25em;
+}
+.app-header-actions .symbol-nav { font-size: .9rem; }

@@ -333,6 +333,8 @@ export function App({ initialSeed }: { initialSeed: ModernSeed }): JSX.Element {
       <header className="app-header">
         <h1>Flag Generator</h1>
         <div className="app-header-actions">
+          <a className="symbol-nav" href="/symbols">Symbols</a>
+          <a className="symbol-nav" href="/compare">Compare</a>
           {mode === "generator" && preferenceResult?.profile && (
             <button
               type="button"

@@ -1,0 +1,108 @@
+{
+  "lyre": [
+    { "point": [60.5, 18.3], "expected": "ink" },
+    { "point": [15.5, 18.3], "expected": "ink" },
+    { "point": [61, 67.8], "expected": "ink" },
+    { "point": [15, 67.8], "expected": "ink" },
+    { "point": [29.4, 44], "expected": "background" },
+    { "point": [37.4, 44], "expected": "background" },
+    { "point": [45.4, 44], "expected": "background" }
+  ],
+  "sextant": [
+    { "point": [27.5, 34.5], "expected": "ink" },
+    { "point": [48, 39], "expected": "ink" },
+    { "point": [66.5, 42.5], "expected": "ink" },
+    { "point": [8.2, 67.5], "expected": "ink" },
+    { "point": [48, 78.5], "expected": "ink" },
+    { "point": [87.8, 67.5], "expected": "ink" },
+    { "point": [48, 22], "expected": "ink" },
+    { "point": [36, 52], "expected": "background" },
+    { "point": [68, 58], "expected": "background" },
+    { "point": [39.5, 29], "expected": "background" }
+  ],
+  "hunting-horn": [
+    { "point": [39, 76], "expected": "ink" },
+    { "point": [9, 46], "expected": "ink" },
+    { "point": [44, 38], "expected": "background" }
+  ],
+  "trident": [
+    { "point": [36, 44], "expected": "ink" },
+    { "point": [30, 48.5], "expected": "ink" },
+    { "point": [42, 48.5], "expected": "ink" },
+    { "point": [8, 28], "expected": "ink" },
+    { "point": [64, 28], "expected": "ink" },
+    { "point": [22, 26], "expected": "background" },
+    { "point": [50, 26], "expected": "background" }
+  ],
+  "helmet": [
+    { "point": [52, 34.5], "expected": "background" },
+    { "point": [67.8, 35.5], "expected": "ink" },
+    { "point": [71.5, 34.5], "expected": "background" },
+    { "point": [53, 49.5], "expected": "background" }
+  ],
+  "compass-rose": [
+    { "point": [49, 49], "expected": "background" },
+    { "point": [49, 43.5], "expected": "ink" },
+    { "point": [46, 36], "expected": "ink" },
+    { "point": [51.2, 38], "expected": "background" },
+    { "point": [56.5, 31], "expected": "background" }
+  ],
+  "sundial": [
+    { "point": [46, 27], "expected": "ink" },
+    { "point": [34, 46], "expected": "background" },
+    { "point": [57, 42], "expected": "background" }
+  ],
+  "cross-fleury": [
+    { "point": [50, 22.25], "expected": "ink" },
+    { "point": [77.75, 50], "expected": "ink" },
+    { "point": [50, 77.75], "expected": "ink" },
+    { "point": [22.25, 50], "expected": "ink" },
+    { "point": [25, 25], "expected": "background" }
+  ],
+  "scales": [
+    { "point": [3, 62.6], "expected": "ink" },
+    { "point": [31, 62.6], "expected": "ink" },
+    { "point": [69, 62.6], "expected": "ink" },
+    { "point": [97, 62.6], "expected": "ink" },
+    { "point": [17, 48], "expected": "background" },
+    { "point": [83, 48], "expected": "background" }
+  ],
+  "millrind": [
+    { "point": [50, 80], "expected": "background" },
+    { "point": [50, 25], "expected": "background" },
+    { "point": [50, 61.25], "expected": "ink" },
+    { "point": [50, 98.75], "expected": "ink" },
+    { "point": [29.25, 80], "expected": "ink" },
+    { "point": [70.75, 80], "expected": "ink" },
+    { "point": [26.37, 30], "expected": "ink" },
+    { "point": [73.63, 130], "expected": "ink" }
+  ],
+  "bar-knot": [
+    { "point": [106.96, 4.16], "expected": "ink" },
+    { "point": [106.96, 95.84], "expected": "ink" },
+    { "point": [68.99, 50], "expected": "ink" },
+    { "point": [106.96, 50], "expected": "ink" },
+    { "point": [73.69, 45.3], "expected": "background" },
+    { "point": [64.28, 54.7], "expected": "background" },
+    { "point": [111.66, 45.3], "expected": "background" },
+    { "point": [106.96, 15], "expected": "background" }
+  ],
+  "snowflake": [
+    { "point": [50, 43.47], "expected": "background" },
+    { "point": [56.8, 43.47], "expected": "ink" },
+    { "point": [43.2, 43.47], "expected": "ink" },
+    { "point": [53.4, 37.58], "expected": "ink" },
+    { "point": [46.6, 49.36], "expected": "ink" }
+  ],
+  "crab": [
+    { "point": [32, 28], "expected": "ink" },
+    { "point": [64, 28], "expected": "ink" },
+    { "point": [48, 45], "expected": "ink" },
+    { "point": [48, 8], "expected": "background" }
+  ],
+  "hare": [
+    { "point": [54, 19.5], "expected": "ink" },
+    { "point": [51, 20.5], "expected": "ink" },
+    { "point": [42.5, 6.5], "expected": "background" }
+  ]
+}

@@ -267,10 +267,10 @@ test('review continues mixed v4 + v5 session for 30 v6 rounds with varied silhou
   );
 });
 
-test('selectRandomV4Seed defaults to v6, ranks only eligible distinct candidates by personal profile, and honors AbortSignal', async () => {
+test('selectRandomV4Seed defaults to v8, ranks only eligible distinct v6 candidates by personal profile, and honors AbortSignal', async () => {
   const first = await selectRandomV4Seed([]);
-  assert.equal(first.version, 'v6');
-  assert.match(first.value, /^v6:[0-9a-f]{32}$/);
+  assert.equal(first.version, 'v8');
+  assert.match(first.value, /^v8:[0-9a-f]{32}$/);
 
   const weights: Record<string, number> = {};
   for (const key of PREFERENCE_FEATURE_KEYS) weights[key] = 0;

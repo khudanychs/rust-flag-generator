@@ -9,6 +9,7 @@ import {
   inspectHistoricFlag,
   type InspectedHistoricFlag,
 } from '../src/flags/generate-v7.ts';
+import { generateFlagV8 } from '../src/flags/generate-v8.ts';
 import {
   createEmptyReviewSession,
   drawReviewRound,
@@ -16,9 +17,13 @@ import {
   type ReviewSession,
 } from '../src/flags/preferences/review.ts';
 import { renderFlagSvg } from '../src/flags/render.ts';
-import { createRng, type V7Seed } from '../src/flags/seed.ts';
+import { createRng, type V7Seed, type V8Seed } from '../src/flags/seed.ts';
 import { flagSymbols, historicMotifs, type HistoricMotifId } from '../src/flags/symbols.ts';
-import type { FlagSize, SymbolId } from '../src/flags/types.ts';
+import type { FlagDesign, FlagLayer, FlagSize, SymbolId } from '../src/flags/types.ts';
+import {
+  APPROVED_HISTORIC_SYMBOL_IDS,
+  APPROVED_SYMBOL_ID_SET,
+} from '../src/flags/v8/catalog.ts';
 
 const CANONICAL_SIZE: FlagSize = { width: 768, height: 512 };
 const CARD_CELL_SIZE: FlagSize = { width: 300, height: 200 };
@@ -831,7 +836,7 @@ test.describe('Historic motifs in Rate Flags review & Apply parity', () => {
     }
   });
 
-  test('shows v7 historic card in Rate Flags, persists SVG and selection across reload, confirms round, and matches Apply flat SVG and pixels', async ({
+  test('draws v8 Rate Flags round with no forced historic quota, persists SVG and selection across reload, matches Apply, and replays legacy v7 historic seed', async ({
     page,
   }) => {
     test.setTimeout(60_000);
@@ -843,33 +848,29 @@ test.describe('Historic motifs in Rate Flags review & Apply parity', () => {
     await page.getByRole('button', { name: /rate flags/i }).click();
     const initialSeeds = await waitForReviewCards(page);
 
-    const historicIndices = initialSeeds
-      .map((seed, index) => ({ seed, index }))
-      .filter((entry) => entry.seed.startsWith('v7:'));
-    const normalIndices = initialSeeds
-      .map((seed, index) => ({ seed, index }))
-      .filter((entry) => entry.seed.startsWith('v6:'));
+    // Default Rate Flags rounds are pure v8 with no mandatory v7 historic minimum quota.
+    expect(initialSeeds).toHaveLength(9);
+    for (const seed of initialSeeds) {
+      expect(seed.startsWith('v8:'), `Expected v8 seed in Rate Flags, got ${seed}`).toBe(true);
+    }
 
-    expect(historicIndices.length).toBeGreaterThanOrEqual(1);
-    expect(historicIndices.length).toBeLessThanOrEqual(2);
-    expect(historicIndices.length + normalIndices.length).toBe(9);
-
-    const target = historicIndices[0];
+    const targetIndex = 0;
+    const targetSeed = initialSeeds[targetIndex];
     const cards = page.locator('button.flag-review-card');
-    const historicCard = cards.nth(target.index);
+    const selectedCard = cards.nth(targetIndex);
 
     // Capture exact SVG and pixels before selecting and reloading.
-    const initialReviewSvg = await readCardSvgText(historicCard, 'img.flag-review-card-image');
+    const initialReviewSvg = await readCardSvgText(selectedCard, 'img.flag-review-card-image');
     const initialReviewPixels = await captureImgPixels(
-      historicCard,
+      selectedCard,
       'img.flag-review-card-image',
       CANONICAL_SIZE.width,
       CANONICAL_SIZE.height,
     );
 
-    // Select the historic card and wait until the draft selection is persisted in IndexedDB.
-    await historicCard.click();
-    await expect(historicCard).toHaveAttribute('aria-pressed', 'true');
+    // Select the card and wait until the draft selection is persisted in IndexedDB.
+    await selectedCard.click();
+    await expect(selectedCard).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('.flag-review-selection-summary')).toContainText('1 of 9 selected');
     await expect
       .poll(async () =>
@@ -898,7 +899,7 @@ test.describe('Historic motifs in Rate Flags review & Apply parity', () => {
               };
             };
           });
-        }, target.seed),
+        }, targetSeed),
       )
       .toBe(true);
 
@@ -910,14 +911,14 @@ test.describe('Historic motifs in Rate Flags review & Apply parity', () => {
     expect(restoredSeeds).toEqual(initialSeeds);
     await expect(page.locator('.error-banner[role="alert"]')).toHaveCount(0);
 
-    const restoredHistoricCard = cards.nth(target.index);
-    await expect(restoredHistoricCard).toHaveAttribute('aria-pressed', 'true');
+    const restoredCard = cards.nth(targetIndex);
+    await expect(restoredCard).toHaveAttribute('aria-pressed', 'true');
     const restoredReviewSvg = await readCardSvgText(
-      restoredHistoricCard,
+      restoredCard,
       'img.flag-review-card-image',
     );
     const restoredReviewPixels = await captureImgPixels(
-      restoredHistoricCard,
+      restoredCard,
       'img.flag-review-card-image',
       CANONICAL_SIZE.width,
       CANONICAL_SIZE.height,
@@ -936,12 +937,12 @@ test.describe('Historic motifs in Rate Flags review & Apply parity', () => {
       }, { timeout: 20_000 })
       .not.toBe(initialSeeds[0]);
 
-    // Switch back to the generator and apply the exact same v7: seed.
+    // Switch back to the generator and apply the exact same v8: seed.
     await page.getByRole('button', { name: /back to generator/i }).click();
     const seedInput = page.getByLabel(/seed/i);
-    await seedInput.fill(target.seed);
+    await seedInput.fill(targetSeed);
     await page.getByRole('button', { name: /^apply$/i }).click();
-    await waitForGalleryReady(page, target.seed);
+    await waitForGalleryReady(page, targetSeed);
 
     const generatorCard = galleryCards(page).first();
     const [download] = await Promise.all([
@@ -970,5 +971,113 @@ test.describe('Historic motifs in Rate Flags review & Apply parity', () => {
     expect(maxChannelDiff(restoredRaster, applySvgRaster)).toBe(0);
     expect(maxChannelDiff(restoredReviewPixels, applySvgRaster)).toBeLessThanOrEqual(2);
     expect(maxChannelDiff(generatorPreviewPixels, applySvgRaster)).toBeLessThanOrEqual(2);
+
+    // Also verify legacy v7 historic seed replay via explicit Apply in the browser UI.
+    const legacyV7Seed: V7Seed = { version: 'v7', value: 'v7:historic-review-0001' };
+    const expectedV7Design = await generateModernFlag(legacyV7Seed, CANONICAL_SIZE);
+    const expectedV7Svg = renderFlagSvg(expectedV7Design.flag, flagSymbols);
+    await seedInput.fill(legacyV7Seed.value);
+    await page.getByRole('button', { name: /^apply$/i }).click();
+    await waitForGalleryReady(page, legacyV7Seed.value);
+    const [v7Download] = await Promise.all([
+      page.waitForEvent('download'),
+      generatorCard.getByRole('button', { name: /svg/i }).click(),
+    ]);
+    const v7DownloadPath = await v7Download.path();
+    expect(v7DownloadPath).toBeTruthy();
+    expect(fs.readFileSync(v7DownloadPath!, 'utf8')).toBe(expectedV7Svg);
+  });
+
+  test('verifies natural occurrence of approved historic trio across 30 v8 rounds with zero forced quota and captures neutral preview PNG sheets', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    if (page.url() === 'about:blank') {
+      await page.setContent('<!doctype html><html><body></body></html>');
+    }
+
+    const neutralOutDir = path.resolve(process.cwd(), 'test-output/v8-diversity');
+    fs.mkdirSync(neutralOutDir, { recursive: true });
+
+    const neutralGrays = ['#e2e8f0', '#94a3b8', '#475569', '#cbd5e1', '#1e293b'] as const;
+    const toNeutralSvg = (design: FlagDesign): string => {
+      const map = new Map<string, string>();
+      const layers: FlagLayer[] = [];
+      for (const layer of design.layers) {
+        if (layer.kind === 'symbol') continue;
+        const key = layer.fill.trim().toLowerCase();
+        let fill = map.get(key);
+        if (!fill) {
+          fill = neutralGrays[map.size % neutralGrays.length];
+          map.set(key, fill);
+        }
+        layers.push({ ...layer, fill });
+      }
+      return renderFlagSvg({ size: design.size, layers }, flagSymbols);
+    };
+
+    const rng = createRng([0x11223344, 0x55667788, 0x99aabbcc, 0xddeeff00]);
+    let seedCounter = 0;
+    let session = createEmptyReviewSession();
+    const approvedHistoricCounts = new Map<string, number>(
+      APPROVED_HISTORIC_SYMBOL_IDS.map((id) => [id, 0]),
+    );
+    const removedHistoric = new Set(['millrind', 'chess-rook', 'plowshare']);
+    let zeroHistoricRounds = 0;
+    const sampleRoundNeutralCards: Array<{ svg: string; label: string; sublabel?: string }> = [];
+
+    for (let r = 0; r < 30; r++) {
+      const round = await drawReviewRound(session, undefined, {
+        maxCandidates: 180,
+        createSeed: (): V8Seed => ({ version: 'v8', value: `v8:e2e-hist-${seedCounter++}` }),
+        random: () => rng.nextFloat(),
+      });
+      let roundHistoric = 0;
+      for (let i = 0; i < round.cards.length; i++) {
+        const card = round.cards[i];
+        expect(card.seed.version).toBe('v8');
+        for (const m of card.motifIds) {
+          expect(APPROVED_SYMBOL_ID_SET.has(m)).toBe(true);
+          expect(removedHistoric.has(m)).toBe(false);
+          if (approvedHistoricCounts.has(m)) {
+            approvedHistoricCounts.set(m, (approvedHistoricCounts.get(m) ?? 0) + 1);
+            roundHistoric++;
+          }
+        }
+        if (r === 0) {
+          const design = await generateFlagV8(card.seed as V8Seed, CANONICAL_SIZE, 'candidate');
+          sampleRoundNeutralCards.push({
+            svg: toNeutralSvg(design.flag),
+            label: `#${i + 1} ${card.compositionId}`,
+            sublabel: card.seed.value,
+          });
+        }
+      }
+      if (roundHistoric === 0) zeroHistoricRounds++;
+      session = {
+        ...session,
+        rounds: [...session.rounds, { ...round, status: 'confirmed', selected: [] }],
+      };
+    }
+
+    // Natural occurrence: some rounds have 0 historic motifs (no forced minimum),
+    // and approved historic motifs still appear naturally across 30 rounds.
+    expect(zeroHistoricRounds).toBeGreaterThan(0);
+    const totalApprovedHistoric = Array.from(approvedHistoricCounts.values()).reduce(
+      (a, b) => a + b,
+      0,
+    );
+    expect(totalApprovedHistoric).toBeGreaterThan(0);
+
+    const neutralSheetPath = path.join(neutralOutDir, 'v8-round-01-neutral-sheet.png');
+    await renderContactSheetPng(
+      page,
+      sampleRoundNeutralCards,
+      'v8 Rate Flags Round #1 — Neutral Motif-Free Structural Previews',
+      CARD_CELL_SIZE,
+      neutralSheetPath,
+    );
+    expect(fs.existsSync(neutralSheetPath)).toBe(true);
+    expect(fs.statSync(neutralSheetPath).size).toBeGreaterThan(1024);
   });
 });

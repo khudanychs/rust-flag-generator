@@ -1,4 +1,4 @@
-import type { CatalogEntry, LegacySymbolId, SymbolCatalog, SymbolGeometry, SymbolId } from './types.ts';
+import type { CatalogEntry, LegacySymbolId, Point, SymbolCatalog, SymbolGeometry, SymbolId } from './types.ts';
 import { natureSymbols } from './symbols-nature.ts';
 import { heraldrySymbols } from './symbols-heraldry.ts';
 import { historicMotifs, type HistoricMotifId } from './symbols/historic.ts';
@@ -197,3 +197,69 @@ export const legacyMotifIds: readonly SymbolId[] = [
 export const flagSymbols: SymbolCatalog = Object.fromEntries(
   Object.entries(motifCatalog).map(([id, entry]): [string, SymbolGeometry] => [id, entry.geometry]),
 );
+
+export type FillProbe = Readonly<{ point: Point; expected: 'ink' | 'background' }>;
+
+/**
+ * Deterministic viewBox-space fill probes (well clear of anti-aliased edges) for
+ * historic aperture preservation (`millrind`, `bar-knot`) and repaired nature motifs
+ * (`snowflake`, `crab`, `hare`).
+ */
+const CATALOG_FILL_PROBES: Readonly<Partial<Record<SymbolId, readonly FillProbe[]>>> = {
+  millrind: [
+    { point: [50, 80], expected: 'background' },
+    { point: [50, 25], expected: 'background' },
+    { point: [50, 61.25], expected: 'ink' },
+    { point: [50, 98.75], expected: 'ink' },
+    { point: [29.25, 80], expected: 'ink' },
+    { point: [70.75, 80], expected: 'ink' },
+    { point: [26.37, 30], expected: 'ink' },
+    { point: [73.63, 130], expected: 'ink' },
+  ],
+  'bar-knot': [
+    { point: [106.96, 4.16], expected: 'ink' },
+    { point: [106.96, 95.84], expected: 'ink' },
+    { point: [68.99, 50], expected: 'ink' },
+    { point: [106.96, 50], expected: 'ink' },
+    { point: [73.69, 45.3], expected: 'background' },
+    { point: [64.28, 54.7], expected: 'background' },
+    { point: [111.66, 45.3], expected: 'background' },
+    { point: [106.96, 15], expected: 'background' },
+  ],
+  snowflake: [
+    { point: [50, 43.47], expected: 'background' },
+    { point: [56.8, 43.47], expected: 'ink' },
+    { point: [43.2, 43.47], expected: 'ink' },
+    { point: [53.4, 37.58], expected: 'ink' },
+    { point: [46.6, 49.36], expected: 'ink' },
+  ],
+  crab: [
+    { point: [32, 28], expected: 'ink' },
+    { point: [64, 28], expected: 'ink' },
+    { point: [48, 45], expected: 'ink' },
+    { point: [48, 8], expected: 'background' },
+  ],
+  hare: [
+    { point: [54, 19.5], expected: 'ink' },
+    { point: [51, 20.5], expected: 'ink' },
+    { point: [42.5, 6.5], expected: 'background' },
+  ],
+};
+
+/**
+ * Returns deterministic viewBox FillProbes for audited catalog geometries, filtering to
+ * coordinates strictly inside the supplied geometry's viewBox.
+ */
+export function inspectCatalogGeometry(
+  id: SymbolId,
+  geometry: SymbolGeometry,
+): readonly FillProbe[] {
+  const probes = CATALOG_FILL_PROBES[id];
+  if (!probes || geometry.paths.length === 0) {
+    return [];
+  }
+  const { x, y, width, height } = geometry.viewBox;
+  return probes.filter(
+    ({ point: [px, py] }) => px > x && px < x + width && py > y && py < y + height,
+  );
+}

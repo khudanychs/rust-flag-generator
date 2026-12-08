@@ -994,7 +994,7 @@ test("rapid switching of batch counts, dimensions, seeds, and filters settles on
 });
 
 test.describe("Phase B v2 & v3 seed parsing, gallery batching, and responsive UX", () => {
-  test("defaults to v6 at 3:2 aspect ratio, count=1, generates random v6 seeds, and exports matching PNG/SVG", async ({
+  test("defaults to v8 at 3:2 aspect ratio, count=1, generates random v8 seeds, and exports matching PNG/SVG", async ({
     page,
   }) => {
     await page.goto("/");
@@ -1002,8 +1002,8 @@ test.describe("Phase B v2 & v3 seed parsing, gallery batching, and responsive UX
 
     const seedInput = page.getByLabel(/seed/i);
     const initialSeed = await seedInput.inputValue();
-    expect(initialSeed).toMatch(/^v6:[0-9a-f]{32}$/);
-    await expect(page.locator('label[for="seed-input"]')).toContainText("Seed (v6)");
+    expect(initialSeed).toMatch(/^v8:[0-9a-f]{32}$/);
+    await expect(page.locator('label[for="seed-input"]')).toContainText("Seed (v8)");
     await expect(galleryCards(page).first()).toHaveAttribute("data-seed", initialSeed);
 
     const countInput = page.getByLabel(/count|batch/i);
@@ -1015,7 +1015,7 @@ test.describe("Phase B v2 & v3 seed parsing, gallery batching, and responsive UX
     await waitForGalleryReady(page, 1);
 
     const randomSeedValue = await seedInput.inputValue();
-    expect(randomSeedValue).toMatch(/^v6:[0-9a-f]{32}$/);
+    expect(randomSeedValue).toMatch(/^v8:[0-9a-f]{32}$/);
     expect(randomSeedValue).not.toBe(initialSeed);
     await expect(galleryCards(page).first()).toHaveAttribute("data-seed", randomSeedValue);
     await expect(galleryCards(page).first().locator(".gallery-card-seed")).toHaveText(
@@ -1029,7 +1029,7 @@ test.describe("Phase B v2 & v3 seed parsing, gallery batching, and responsive UX
 
     const exportedPng = await decodePngInBrowser(page, pngBytes);
     const rasterizedSvg = await rasterizeSvgInBrowser(page, svgText, size.width, size.height);
-    assertImagesMatch(exportedPng, rasterizedSvg, 2, "random v6 PNG vs rasterized SVG");
+    assertImagesMatch(exportedPng, rasterizedSvg, 2, "random v8 PNG vs rasterized SVG");
   });
 
   test("reproduces identical SVG and PNG across independent browser sessions", async ({
@@ -1347,8 +1347,8 @@ test.describe("Phase B v2 & v3 seed parsing, gallery batching, and responsive UX
   });
 });
 
-test.describe("v4 UI generation, re-apply, export, and cancellation", () => {
-  test("re-applies displayed v6 seed via Apply, preserves explicit seeds across history, and exports SVG/PNG with fabric", async ({
+test.describe("v8 UI generation, re-apply, export, legacy replay, and cancellation", () => {
+  test("re-applies displayed v8 seed via Apply across preview/SVG/PNG, preserves legacy removed-symbol seeds, and keeps 130 /symbols archive intact", async ({
     page,
   }) => {
     await page.goto("/");
@@ -1359,11 +1359,20 @@ test.describe("v4 UI generation, re-apply, export, and cancellation", () => {
     await waitForGalleryReady(page, 1);
     const baselineExplicitSvg = await downloadCardSvg(page, 0);
 
-    // Build session history via Generate and a 4-card v6 batch.
+    // Legacy seed with a removed (non-approved) symbol (`caravel`) renders and exports deterministically.
+    await setSeed(seedInput, "v6:removed-check-2");
+    await waitForGalleryReady(page, 1);
+    await expect(page.locator('label[for="seed-input"]')).toContainText("Seed (v6)");
+    const legacyRemovedSvg = await downloadCardSvg(page, 0);
+    const legacyRemovedPng = await decodePngInBrowser(page, await downloadCardPng(page, 0));
+    const legacyRemovedRaster = await rasterizeSvgInBrowser(page, legacyRemovedSvg, 768, 512);
+    assertImagesMatch(legacyRemovedPng, legacyRemovedRaster, 2, "legacy removed-symbol PNG vs SVG");
+
+    // Build session history via Generate and a 4-card v8 batch.
     await page.getByRole("button", { name: /generate/i }).click();
     await expect(galleryCards(page).first()).not.toHaveAttribute(
       "data-seed",
-      "v4:explicit-history-check",
+      "v6:removed-check-2",
     );
     await waitForGalleryReady(page, 1);
 
@@ -1372,20 +1381,30 @@ test.describe("v4 UI generation, re-apply, export, and cancellation", () => {
     await waitForGalleryReady(page, 4);
 
     const selectedRootSeed = await seedInput.inputValue();
-    expect(selectedRootSeed).toMatch(/^v6:[0-9a-f]{32}$/);
+    expect(selectedRootSeed).toMatch(/^v8:[0-9a-f]{32}$/);
     await expect(galleryCards(page).first()).toHaveAttribute("data-seed", selectedRootSeed);
 
     const card3Seed = await galleryCards(page).nth(2).getAttribute("data-seed");
-    expect(card3Seed).toMatch(/^v6:[0-9a-f]{32}$/);
+    expect(card3Seed).toMatch(/^v8:[0-9a-f]{32}$/);
 
+    const card3PreviewSvg = await galleryCards(page)
+      .nth(2)
+      .locator("img.gallery-card-image")
+      .evaluate(async (el) => {
+        const img = el as HTMLImageElement;
+        const response = await fetch(img.src);
+        return await response.text();
+      });
     const card3FlatSvg = await downloadCardSvg(page, 2);
+    expect(card3PreviewSvg).toBe(card3FlatSvg);
+
     const card3FlatPngBytes = await downloadCardPng(page, 2);
     expect(parsePngDimensions(card3FlatPngBytes)).toEqual({ width: 768, height: 512 });
     const card3FlatPng = await decodePngInBrowser(page, card3FlatPngBytes);
     const card3Raster = await rasterizeSvgInBrowser(page, card3FlatSvg, 768, 512);
-    assertImagesMatch(card3FlatPng, card3Raster, 2, "v6 card 3 flat PNG vs SVG");
+    assertImagesMatch(card3FlatPng, card3Raster, 2, "v8 card 3 flat PNG vs SVG");
 
-    // Verify v6 SVG stays byte-identical and PNG reflects 3D fabric when enabled.
+    // Verify v8 SVG stays byte-identical and PNG reflects 3D fabric when enabled.
     const fabricCheckbox = page.getByLabel(/fabric/i);
     await fabricCheckbox.check();
     await waitForGalleryReady(page, 4);
@@ -1393,7 +1412,7 @@ test.describe("v4 UI generation, re-apply, export, and cancellation", () => {
     const card3FabricSvg = await downloadCardSvg(page, 2);
     expect(
       Buffer.from(card3FabricSvg, "utf8").equals(Buffer.from(card3FlatSvg, "utf8")),
-      "v6 flat SVG export must stay byte-identical when 3D fabric is enabled",
+      "v8 flat SVG export must stay byte-identical when 3D fabric is enabled",
     ).toBe(true);
 
     const card3FabricPngBytes = await downloadCardPng(page, 2);
@@ -1403,28 +1422,46 @@ test.describe("v4 UI generation, re-apply, export, and cancellation", () => {
     for (let i = 0; i < card3FabricPng.data.length; i++) {
       if (card3FabricPng.data[i] !== card3FlatPng.data[i]) diffBytes++;
     }
-    expect(diffBytes, "v6 PNG with fabric must differ from flat PNG").toBeGreaterThan(0);
+    expect(diffBytes, "v8 PNG with fabric must differ from flat PNG").toBeGreaterThan(0);
 
     await fabricCheckbox.uncheck();
     await waitForGalleryReady(page, 4);
 
-    // Re-apply card #3's displayed v6 seed via Apply at count=1 and verify identical output.
+    // Re-apply card #3's displayed v8 seed via Apply at count=1 and verify identical preview, SVG, and PNG.
     await setBatchCount(page, 1);
     await seedInput.fill(card3Seed!);
     await page.getByRole("button", { name: /apply/i }).click();
     await waitForGalleryReady(page, 1);
     await expect(galleryCards(page).first()).toHaveAttribute("data-seed", card3Seed!);
+    await expect(page.locator('label[for="seed-input"]')).toContainText("Seed (v8)");
 
+    const reappliedPreviewSvg = await galleryCards(page)
+      .first()
+      .locator("img.gallery-card-image")
+      .evaluate(async (el) => {
+        const img = el as HTMLImageElement;
+        const response = await fetch(img.src);
+        return await response.text();
+      });
     const reappliedSvg = await downloadCardSvg(page, 0);
     const reappliedPng = await decodePngInBrowser(page, await downloadCardPng(page, 0));
+    expect(reappliedPreviewSvg).toBe(card3FlatSvg);
     expect(reappliedSvg).toBe(card3FlatSvg);
-    assertImagesMatch(reappliedPng, card3FlatPng, 0, "re-applied v6 seed PNG");
+    assertImagesMatch(reappliedPng, card3FlatPng, 0, "re-applied v8 seed PNG");
 
-    // Explicit Apply seed output must remain unaffected by session history.
+    // Explicit Apply legacy seed outputs must remain unaffected by v8 session history.
     await setSeed(seedInput, "v4:explicit-history-check");
     await waitForGalleryReady(page, 1);
-    const afterHistorySvg = await downloadCardSvg(page, 0);
-    expect(afterHistorySvg).toBe(baselineExplicitSvg);
+    expect(await downloadCardSvg(page, 0)).toBe(baselineExplicitSvg);
+
+    await setSeed(seedInput, "v6:removed-check-2");
+    await waitForGalleryReady(page, 1);
+    expect(await downloadCardSvg(page, 0)).toBe(legacyRemovedSvg);
+
+    // /symbols archive keeps all 130 IDs untouched.
+    await page.goto("/symbols");
+    await expect(page.getByRole("status")).toContainText("of 130 marked");
+    await expect(page.locator(".symbol-card")).toHaveCount(130);
   });
 
   test("cancels in-flight Generate selection when interrupted by Apply or a newer Generate", async ({
@@ -1452,7 +1489,7 @@ test.describe("v4 UI generation, re-apply, export, and cancellation", () => {
             data instanceof ArrayBuffer
               ? new Uint8Array(data)
               : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-          if (decoder.decode(bytes).startsWith("v6:")) {
+          if (decoder.decode(bytes).startsWith("v8:")) {
             await new Promise<void>((resolve) => {
               ctrl.pendingResolvers.push(resolve);
             });
@@ -1550,7 +1587,7 @@ test.describe("v4 UI generation, re-apply, export, and cancellation", () => {
     await waitForGalleryReady(page, 1);
 
     const gen2Seed = await galleryCards(page).first().getAttribute("data-seed");
-    expect(gen2Seed).toMatch(/^v6:[0-9a-f]{32}$/);
+    expect(gen2Seed).toMatch(/^v8:[0-9a-f]{32}$/);
     await expect(seedInput).toHaveValue(gen2Seed!);
 
     await page.evaluate(() => {

@@ -58,8 +58,10 @@ function resolveNextGeneratorRevision(currentRevision: string, incoming: ReviewR
   };
 
   for (const card of incoming.cards) {
-    if (card.seed.version === 'v7') {
-      promote(7, REVIEW_GENERATOR_REVISION);
+    if (card.seed.version === 'v8') {
+      promote(8, revisionMajorRank(REVIEW_GENERATOR_REVISION) >= 8 ? REVIEW_GENERATOR_REVISION : 'v8-1');
+    } else if (card.seed.version === 'v7') {
+      promote(7, 'v7-1');
     } else if (card.seed.version === 'v6') {
       promote(6, 'v6-1');
     } else if (card.seed.version === 'v5') {
