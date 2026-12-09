@@ -1,6 +1,6 @@
 import type { FlagDesign, FlagLayer, SymbolId } from '../types.ts';
-import type { V3Seed } from '../seed.ts';
-import type { V3Design } from '../generate-v3.ts';
+import type { Seed } from '../seed.ts';
+import type { GeneratedFlag } from '../generate.ts';
 
 // Diversity caps chosen so any 10-item batch guarantees >= 5 composition families
 // and >= 6 distinct main motifs without depending on the requested count (preserving prefixes).
@@ -12,8 +12,8 @@ export const MAX_NO_MOTIF = 2;
 export type CandidateScore = 0 | 1 | 2 | 3 | 4;
 
 export interface CandidateSummary {
-  readonly seed: V3Seed;
-  readonly evalDesign: V3Design;
+  readonly seed: Seed;
+  readonly evalDesign: GeneratedFlag;
   readonly geometryKey: string;
   readonly compositionFamily: string;
   readonly compositionId: string;
@@ -73,42 +73,6 @@ export function extractFirstMotif(design: FlagDesign): SymbolId | null {
   return null;
 }
 
-export function classifyV2Family(design: FlagDesign): string {
-  const baseLayers = design.layers.filter((layer) => layer.kind !== 'symbol');
-  const hasCircle = baseLayers.some((layer) => layer.kind === 'circle');
-  const rects = baseLayers.filter((layer) => layer.kind === 'rect');
-  const polys = baseLayers.filter((layer) => layer.kind === 'polygon');
-
-  if (hasCircle && rects.length >= 3) return 'v2:nordic_cross';
-  if (hasCircle) return 'v2:center_disc';
-  if (polys.length >= 1 && rects.length === 0) return 'v2:diagonal_split';
-  if (polys.some((layer) => layer.kind === 'polygon' && layer.points.length === 4)) {
-    return 'v2:diamond_center';
-  }
-  if (polys.some((layer) => layer.kind === 'polygon' && layer.points.length === 3)) {
-    return 'v2:chevron';
-  }
-  const hasCanton = rects.some(
-    (layer) =>
-      layer.kind === 'rect' &&
-      layer.box.x === 0 &&
-      layer.box.y === 0 &&
-      layer.box.width < design.size.width * 0.6 &&
-      layer.box.height < design.size.height * 0.7,
-  );
-  if (hasCanton) return 'v2:canton';
-  const hasHoistPillar = rects.some(
-    (layer) =>
-      layer.kind === 'rect' &&
-      layer.box.x === 0 &&
-      layer.box.y === 0 &&
-      Math.abs(layer.box.height - design.size.height) < 1 &&
-      layer.box.width < design.size.width * 0.4,
-  );
-  if (hasHoistPillar) return 'v2:hoist_pillar';
-  return 'v2:triband';
-}
-
 export function recordDiversity(
   state: DiversityState,
   geometryKey: string,
@@ -162,8 +126,11 @@ export function scoreCandidate(
   }
 
   const unusedFamily = familyCount === 0;
+  const unusedMotif =
+    candidate.mainMotif !== null
+      ? (state.motifCounts.get(candidate.mainMotif) ?? 0) === 0
+      : false;
   const unusedComposition = compositionCount === 0;
-  const unusedMotif = candidate.mainMotif !== null;
 
   if (unusedFamily && unusedMotif && unusedComposition) {
     return 4;

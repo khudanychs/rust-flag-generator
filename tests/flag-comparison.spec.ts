@@ -2,23 +2,16 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { expect, test, type Page } from "@playwright/test";
-import { generateFlagV8 } from "../src/flags/generate-v8.ts";
 import {
-  COMPARISON_STORAGE_KEY,
-  drawComparisonPairs,
-  recordPairVote,
-  resolveChosenEdition,
-  type ComparisonExportPayload,
-  type ComparisonStudy,
-  type PairVote,
-} from "../src/flags/preferences/comparison.ts";
-import { hashSvg } from "../src/flags/preferences/review.ts";
-import { renderFlagSvg } from "../src/flags/render.ts";
-import { flagSymbols } from "../src/flags/symbols.ts";
+  DUEL_STORAGE_KEY,
+  type PersistedDuelState,
+} from "../src/app/duel-store.ts";
+import type { DuelTelemetryPayload, DuelVote } from "../src/app/flag-api.ts";
 
-const SCREENSHOT_DIR = process.env.COMPARISON_SCREENSHOT_DIR;
+const SCREENSHOT_DIR =
+  process.env.COMPARISON_SCREENSHOT_DIR ?? path.resolve(process.cwd(), "test-output/redesign-check");
 
-async function clearComparisonStorage(page: Page): Promise<void> {
+async function clearDuelStorage(page: Page): Promise<void> {
   await page.evaluate(async (storageKey) => {
     localStorage.removeItem(storageKey);
     await new Promise<void>((resolve) => {
@@ -27,7 +20,7 @@ async function clearComparisonStorage(page: Page): Promise<void> {
       req.onerror = () => resolve();
       req.onblocked = () => resolve();
     });
-  }, COMPARISON_STORAGE_KEY);
+  }, DUEL_STORAGE_KEY);
 }
 
 async function waitForActivePairImages(page: Page): Promise<{
@@ -75,113 +68,75 @@ async function waitForActivePairImages(page: Page): Promise<{
   });
 }
 
-async function assertBlindDom(page: Page): Promise<void> {
-  const snapshot = await page.evaluate(() => ({
-    text: document.body.innerText,
-    html: document.body.innerHTML,
-  }));
-  expect(snapshot.text).not.toMatch(/\bbaseline\b/i);
-  expect(snapshot.text).not.toMatch(/\bcandidate\b/i);
-  expect(snapshot.text).not.toMatch(/\bv8:/i);
-  expect(snapshot.html).not.toMatch(/\bbaseline\b/i);
-  expect(snapshot.html).not.toMatch(/\bcandidate\b/i);
-  expect(snapshot.html).not.toMatch(/\bv8:/i);
-  expect(snapshot.html).not.toMatch(/baselineSide/i);
-}
-
-test.describe("Blind 10-pair flag comparison", () => {
-  test("drawComparisonPairs is deterministic, balanced, unique, and replayable in both modes", async () => {
-    const studySeed = "deterministic-study-alpha";
-    const [firstDraw, secondDraw] = await Promise.all([
-      drawComparisonPairs(studySeed),
-      drawComparisonPairs(studySeed),
-    ]);
-
-    expect(firstDraw).toHaveLength(10);
-    expect(secondDraw).toEqual(firstDraw);
-
-    const leftBaselineCount = firstDraw.filter(
-      (p) => p.baselineSide === "left",
-    ).length;
-    const rightBaselineCount = firstDraw.filter(
-      (p) => p.baselineSide === "right",
-    ).length;
-    expect(leftBaselineCount).toBe(5);
-    expect(rightBaselineCount).toBe(5);
-
-    const allSeeds = new Set<string>();
-    for (const pair of firstDraw) {
-      expect(pair.left.version).toBe("v8");
-      expect(pair.right.version).toBe("v8");
-      expect(pair.left.value).not.toBe(pair.right.value);
-      allSeeds.add(pair.left.value);
-      allSeeds.add(pair.right.value);
-    }
-    expect(allSeeds.size).toBe(20);
-
-    // Verify recordPairVote idempotency on duplicate pairIndex submissions
-    const stubStudy: ComparisonStudy = {
-      schema: 1,
-      studyVersion: "v8-blind-comparison-1",
-      generatorRevision: "v8-1",
-      studySeed,
-      dimensions: { width: 768, height: 512 },
-      candidateBudget: 8,
-      profileApplied: false,
-      baselineMode: "baseline",
-      candidateMode: "candidate",
-      pairs: firstDraw,
-      votes: [],
-      completedAt: null,
-    };
-    const afterFirst = recordPairVote(stubStudy, 0, "left");
-    const afterDuplicate = recordPairVote(afterFirst, 0, "right");
-    expect(afterFirst.votes).toEqual(["left"]);
-    expect(afterDuplicate).toBe(afterFirst);
-    expect(afterDuplicate.votes).toEqual(["left"]);
-  });
-
-  test("supports keyboard voting, mobile layout, repeat-confirmation safety, reload restoration, blinding, reveal, and JSON export", async ({
+test.describe("10-round Flag Duel (/compare)", () => {
+  test("supports 1-click voting, central Neither, keyboard shortcuts, Undo, reload persistence, telemetry, Open in Generator, and JSON export", async ({
     page,
   }, testInfo) => {
     test.setTimeout(90_000);
 
-    await page.goto("/");
-    await clearComparisonStorage(page);
-    await page.reload();
+    const telemetryPosts: DuelTelemetryPayload[] = [];
+    const telemetryStatuses: number[] = [];
+    page.on("response", async (res) => {
+      if (
+        res.url().endsWith("/api/compare/telemetry") &&
+        res.request().method() === "POST"
+      ) {
+        telemetryStatuses.push(res.status());
+        const body = res.request().postDataJSON() as DuelTelemetryPayload;
+        telemetryPosts.push(body);
+      }
+    });
 
-    // Navigate via header Compare link
-    const compareLink = page.getByRole("link", { name: /^compare$/i });
+    await page.goto("/");
+    await clearDuelStorage(page);
+    await page.reload();
+    await expect(page.locator("article.gallery-card").first()).toHaveAttribute("data-status", "ready");
+
+    if (SCREENSHOT_DIR) {
+      fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
+      const suffix = testInfo.project.name === "chromium" ? "desktop" : "mobile";
+      await page.screenshot({
+        path: path.join(SCREENSHOT_DIR, `generator-home-${suffix}.png`),
+        fullPage: false,
+      });
+    }
+
+    // Navigate via header Flag Duel link
+    const compareLink = page.getByRole("link", { name: /flag duel/i });
     await expect(compareLink).toBeVisible();
     await compareLink.click();
     await expect(page).toHaveURL(/\/compare$/);
 
     await expect(
-      page.getByRole("heading", { name: /blind flag comparison/i }),
+      page.getByRole("heading", { name: /flag duel/i }),
     ).toBeVisible();
     await expect(
-      page.getByRole("heading", { name: /pair 1 of 10/i }),
-    ).toBeVisible({ timeout: 25_000 });
+      page.getByText("Pick the better flag, or skip both."),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: /round 1 of 10/i }),
+    ).toBeAttached({ timeout: 25_000 });
+    await expect(page.locator(".flag-comparison-progress-meta")).toHaveText("Round 1 / 10");
 
     await waitForActivePairImages(page);
 
-    // Strict blinding before reveal
-    await assertBlindDom(page);
-
-    // Verify no pre-voted defaults: confirm button starts disabled and all choices unchecked
     const leftCard = page.locator("button.flag-comparison-card").nth(0);
     const rightCard = page.locator("button.flag-comparison-card").nth(1);
-    const neitherBtn = page.getByRole("radio", { name: /neither flag/i });
-    const confirmBtn = page.getByRole("button", {
-      name: /confirm choice|finish & reveal/i,
-    });
+    const neitherBtn = page.locator("button.flag-comparison-neither");
+    const undoBtn = page.getByRole("button", { name: /undo/i });
 
-    await expect(leftCard).toHaveAttribute("aria-checked", "false");
-    await expect(rightCard).toHaveAttribute("aria-checked", "false");
-    await expect(neitherBtn).toHaveAttribute("aria-checked", "false");
-    await expect(confirmBtn).toBeDisabled();
+    await expect(undoBtn).toBeDisabled();
 
-    // Verify responsive geometry, symmetric 3:2 aspect ratio, touch targets, and zero horizontal overflow
+    // Pointer capability gate: keyboard keycaps and shortcut legend appear ONLY on hover+fine-pointer desktop
+    if (testInfo.project.name === "chromium") {
+      await expect(page.locator(".flag-duel-key").first()).toBeVisible();
+      await expect(page.locator(".flag-duel-shortcuts")).toBeVisible();
+    } else {
+      await expect(page.locator(".flag-duel-key").first()).toBeHidden();
+      await expect(page.locator(".flag-duel-shortcuts")).toBeHidden();
+    }
+
+    // Verify responsive geometry, centered Neither pill below the flags, touch targets >= 44px, and zero overflow
     const layout = await page.evaluate(() => {
       const cards = Array.from(
         document.querySelectorAll("button.flag-comparison-card"),
@@ -190,6 +145,9 @@ test.describe("Blind 10-pair flag comparison", () => {
       const mediaRects = cards.map((el) =>
         el.querySelector(".flag-comparison-media")!.getBoundingClientRect(),
       );
+      const neitherRect = document
+        .querySelector("button.flag-comparison-neither")!
+        .getBoundingClientRect();
       const buttons = Array.from(document.querySelectorAll("button"));
       const smallButtons = buttons
         .map((btn) => {
@@ -200,8 +158,12 @@ test.describe("Blind 10-pair flag comparison", () => {
 
       return {
         viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
         docOverflow: document.documentElement.scrollWidth - window.innerWidth,
-        cardLefts: cardRects.map((r) => Math.round(r.left)),
+        cardsBottomMax: Math.max(cardRects[0].bottom, cardRects[1].bottom),
+        neitherTop: neitherRect.top,
+        neitherBottom: neitherRect.bottom,
+        neitherCenterX: (neitherRect.left + neitherRect.right) / 2,
         widths: mediaRects.map((r) => r.width),
         heights: mediaRects.map((r) => r.height),
         smallButtons,
@@ -210,9 +172,11 @@ test.describe("Blind 10-pair flag comparison", () => {
 
     expect(layout.docOverflow).toBeLessThanOrEqual(1);
     expect(layout.smallButtons).toEqual([]);
-    if (layout.viewportWidth >= 640) {
-      expect(new Set(layout.cardLefts).size).toBe(2);
-    }
+    expect(layout.neitherTop).toBeGreaterThanOrEqual(layout.cardsBottomMax - 1);
+    expect(
+      Math.abs(layout.neitherCenterX - layout.viewportWidth / 2),
+    ).toBeLessThan(24);
+    expect(layout.neitherBottom).toBeLessThanOrEqual(layout.viewportHeight);
     expect(Math.abs(layout.widths[0] - layout.widths[1])).toBeLessThanOrEqual(2);
     expect(Math.abs(layout.heights[0] - layout.heights[1])).toBeLessThanOrEqual(2);
     for (let i = 0; i < 2; i++) {
@@ -221,61 +185,65 @@ test.describe("Blind 10-pair flag comparison", () => {
       );
     }
 
-    // Keyboard navigation across radio options (ArrowRight / ArrowLeft / digit shortcuts)
-    await leftCard.focus();
-    await page.keyboard.press("ArrowRight");
-    await expect(rightCard).toHaveAttribute("aria-checked", "true");
-    await expect(rightCard).toBeFocused();
+    // Desktop hover must keep button backdrop transparent (no half-ellipse leak)
+    if (testInfo.project.name === "chromium") {
+      await rightCard.hover();
+      const hoverBg = await rightCard.evaluate((el) => getComputedStyle(el).backgroundColor);
+      expect(hoverBg).toBe("rgba(0, 0, 0, 0)");
+    }
 
-    await page.keyboard.press("ArrowRight");
-    await expect(neitherBtn).toHaveAttribute("aria-checked", "true");
-    await expect(neitherBtn).toBeFocused();
-
-    await page.keyboard.press("ArrowLeft");
-    await expect(rightCard).toHaveAttribute("aria-checked", "true");
-
-    await page.keyboard.press("1");
-    await expect(leftCard).toHaveAttribute("aria-checked", "true");
-    await expect(confirmBtn).toBeEnabled();
-
-    // Capture full-window desktop screenshot of active blind voting view
-    if (SCREENSHOT_DIR && testInfo.project.name === "chromium") {
+    if (SCREENSHOT_DIR) {
       fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
+      const suffix = testInfo.project.name === "chromium" ? "desktop" : "mobile";
       await page.screenshot({
-        path: path.join(SCREENSHOT_DIR, "flag-comparison-blind.png"),
-        fullPage: true,
+        path: path.join(SCREENSHOT_DIR, `flag-duel-active-${suffix}.png`),
+        fullPage: false,
       });
     }
 
-    // Confirm Pair 1 via keyboard Enter on Confirm button
-    await confirmBtn.focus();
-    await page.keyboard.press("Enter");
+    // 1. Keyboard shortcut 1 picks Left and advances immediately to Round 2
+    await page.keyboard.press("1");
     await expect(
-      page.getByRole("heading", { name: /pair 2 of 10/i }),
-    ).toBeVisible();
-    await expect(confirmBtn).toBeDisabled();
+      page.locator(".flag-comparison-progress-meta"),
+    ).toHaveText("Round 2 / 10");
+    await expect(undoBtn).toBeEnabled();
 
-    // Repeat-confirmation safety: select Right on Pair 2 and fire two synchronous same-tick clicks
-    // on Confirm before React flushes `setPendingChoice(null)`
-    await waitForActivePairImages(page);
-    await rightCard.click();
-    await expect(rightCard).toHaveAttribute("aria-checked", "true");
-    await confirmBtn.evaluate((btn: HTMLButtonElement) => {
+    // 2. Undo via 'z' reverts back to Round 1
+    await page.keyboard.press("z");
+    await expect(
+      page.locator(".flag-comparison-progress-meta"),
+    ).toHaveText("Round 1 / 10");
+    await expect(undoBtn).toBeDisabled();
+
+    // Re-pick Round 1 with 1-click on Left
+    await leftCard.click();
+    await expect(
+      page.locator(".flag-comparison-progress-meta"),
+    ).toHaveText("Round 2 / 10");
+
+    // 3. Same-tick double-click safety on Right: must advance strictly 1 round (to Round 3)
+    await rightCard.evaluate((btn: HTMLButtonElement) => {
       btn.click();
       btn.click();
     });
-
-    // Must advance strictly to Pair 3 (never Pair 4!) and reset selection
     await expect(
-      page.getByRole("heading", { name: /pair 3 of 10/i }),
-    ).toBeVisible();
-    await expect(confirmBtn).toBeDisabled();
+      page.locator(".flag-comparison-progress-meta"),
+    ).toHaveText("Round 3 / 10");
 
-    // Capture Pair 3 exact SVG images before reload
-    const pair3BeforeReload = await waitForActivePairImages(page);
-    await assertBlindDom(page);
+    // Verify Undo button click also works cleanly
+    await undoBtn.click();
+    await expect(
+      page.locator(".flag-comparison-progress-meta"),
+    ).toHaveText("Round 2 / 10");
+    await rightCard.click();
+    await expect(
+      page.locator(".flag-comparison-progress-meta"),
+    ).toHaveText("Round 3 / 10");
 
-    // Verify study is persisted separately from Rate Flags storage (IndexedDB sessions store stays untouched)
+    // Capture Round 3 SVGs before reload
+    const round3BeforeReload = await waitForActivePairImages(page);
+
+    // Verify storage isolation from Rate Flags IndexedDB
     const storageBeforeReload = await page.evaluate(async (storageKey) => {
       const raw = localStorage.getItem(storageKey);
       const reviewRecord = await new Promise<unknown>((resolve) => {
@@ -308,28 +276,27 @@ test.describe("Blind 10-pair flag comparison", () => {
         };
       });
       return { raw, reviewRecord };
-    }, COMPARISON_STORAGE_KEY);
+    }, DUEL_STORAGE_KEY);
 
     expect(storageBeforeReload.raw).toBeTruthy();
     expect(storageBeforeReload.reviewRecord).toBeNull();
-    const savedMidStudy = JSON.parse(
+    const savedMidDuel = JSON.parse(
       storageBeforeReload.raw!,
-    ) as ComparisonStudy;
-    expect(savedMidStudy.votes).toEqual(["left", "right"]);
-    expect(savedMidStudy.pairs).toHaveLength(10);
+    ) as PersistedDuelState;
+    expect(savedMidDuel.votes).toEqual(["left", "right"]);
+    expect(savedMidDuel.telemetrySent).toBe(false);
 
-    // Reload mid-study: must restore Pair 3 with exact same pair order and exact same flag SVGs
+    // Reload mid-duel: must restore Round 3 with exact same flag SVGs
     await page.reload();
     await expect(
-      page.getByRole("heading", { name: /pair 3 of 10/i }),
-    ).toBeVisible({ timeout: 25_000 });
-    const pair3AfterReload = await waitForActivePairImages(page);
-    expect(pair3AfterReload.leftSvg).toBe(pair3BeforeReload.leftSvg);
-    expect(pair3AfterReload.rightSvg).toBe(pair3BeforeReload.rightSvg);
-    await assertBlindDom(page);
+      page.locator(".flag-comparison-progress-meta"),
+    ).toHaveText("Round 3 / 10", { timeout: 25_000 });
+    const round3AfterReload = await waitForActivePairImages(page);
+    expect(round3AfterReload.leftSvg).toBe(round3BeforeReload.leftSvg);
+    expect(round3AfterReload.rightSvg).toBe(round3BeforeReload.rightSvg);
 
-    // Complete remaining pairs 3..10 with mixed votes
-    const remainingVotes: readonly PairVote[] = [
+    // Finish rounds 3..10 with mixed Left / Right / Neither (button + key '3')
+    const remainingVotes: readonly DuelVote[] = [
       "neither",
       "left",
       "right",
@@ -340,166 +307,117 @@ test.describe("Blind 10-pair flag comparison", () => {
       "right",
     ];
     for (let idx = 0; idx < remainingVotes.length; idx++) {
-      const pairNum = idx + 3;
+      const roundNum = idx + 3;
       const vote = remainingVotes[idx];
       await expect(
-        page.getByRole("heading", { name: new RegExp(`pair ${pairNum} of 10`, "i") }),
-      ).toBeVisible();
-      await waitForActivePairImages(page);
-      await assertBlindDom(page);
+        page.locator(".flag-comparison-progress-meta"),
+      ).toHaveText(`Round ${roundNum} / 10`);
 
       if (vote === "left") await leftCard.click();
       else if (vote === "right") await rightCard.click();
-      else await neitherBtn.click();
-
-      if (pairNum === 10) {
-        await expect(confirmBtn).toHaveText(/finish & reveal/i);
-      }
-      await confirmBtn.click();
+      else if (idx === 0) await neitherBtn.click();
+      else await page.keyboard.press("3");
     }
 
-    // Final reveal screen appears with accurate counts, all 10 pairs, edition labels, and seeds
-    const revealRegion = page.getByRole("region", {
-      name: /blind comparison results/i,
+    // Results screen appears, heading focus shows zero outline rectangle, and telemetry fires once
+    const resultsRegion = page.getByRole("region", {
+      name: /flag duel results/i,
     });
-    await expect(revealRegion).toBeVisible({ timeout: 25_000 });
-
-    const allVotes: readonly PairVote[] = ["left", "right", ...remainingVotes];
-    let expectedBaseline = 0;
-    let expectedCandidate = 0;
-    let expectedNeither = 0;
-    for (let i = 0; i < 10; i++) {
-      const edition = resolveChosenEdition(savedMidStudy.pairs[i], allVotes[i]);
-      if (edition === "baseline") expectedBaseline++;
-      else if (edition === "candidate") expectedCandidate++;
-      else expectedNeither++;
-    }
-    expect(expectedBaseline + expectedCandidate + expectedNeither).toBe(10);
-
+    await expect(resultsRegion).toBeVisible({ timeout: 20_000 });
+    const headingOutlineWidth = await resultsRegion
+      .getByRole("heading", { name: /duel complete/i })
+      .evaluate((el) => getComputedStyle(el).outlineWidth);
+    expect(headingOutlineWidth).toBe("0px");
     await expect(
-      revealRegion.locator(
-        '.flag-comparison-metric[data-metric="baseline"] .flag-comparison-metric-value',
+      resultsRegion.locator(
+        '.flag-comparison-metric[data-metric="picked"] .flag-comparison-metric-value',
       ),
-    ).toHaveText(String(expectedBaseline));
+    ).toHaveText("8");
     await expect(
-      revealRegion.locator(
-        '.flag-comparison-metric[data-metric="candidate"] .flag-comparison-metric-value',
-      ),
-    ).toHaveText(String(expectedCandidate));
-    await expect(
-      revealRegion.locator(
+      resultsRegion.locator(
         '.flag-comparison-metric[data-metric="neither"] .flag-comparison-metric-value',
       ),
-    ).toHaveText(String(expectedNeither));
+    ).toHaveText("2");
 
-    const revealedItems = revealRegion.locator("li.flag-comparison-reveal-item");
-    await expect(revealedItems).toHaveCount(10);
+    await expect.poll(() => telemetryPosts.length, { timeout: 10_000 }).toBe(1);
+    expect(telemetryStatuses[0]).toBe(201);
+    expect(telemetryPosts[0].studySeed).toBe(savedMidDuel.studySeed);
+    expect(telemetryPosts[0].gameVersion).toBe("v1-flag-duel-1");
+    expect(telemetryPosts[0].generatorRevision).toBe("v1-1");
+    expect(telemetryPosts[0].pairs).toHaveLength(10);
+    expect(
+      telemetryPosts[0].pairs.filter((p) => p.vote === "neither"),
+    ).toHaveLength(2);
+    expect(
+      telemetryPosts[0].pairs.filter((p) => p.winnerSeed !== null),
+    ).toHaveLength(8);
 
-    // Wait for all 20 revealed images to render cleanly
+    // Wait for winning flag images & verify zero overflow
+    const winnerCards = resultsRegion.locator("li.flag-duel-winner-card");
+    await expect(winnerCards).toHaveCount(8);
     await expect
       .poll(
         async () =>
           page.evaluate(() => {
             const imgs = Array.from(
               document.querySelectorAll<HTMLImageElement>(
-                "li.flag-comparison-reveal-item img.flag-comparison-image",
+                "li.flag-duel-winner-card img.flag-comparison-image",
               ),
             );
             return (
-              imgs.length === 20 &&
+              imgs.length === 8 &&
               imgs.every((img) => img.complete && img.naturalWidth > 0)
             );
           }),
-        { timeout: 20_000 },
+        { timeout: 15_000 },
       )
       .toBe(true);
 
-    // Verify revealed edition labels and v8 seeds on all 10 pairs
-    const revealedSeeds = await revealRegion
-      .locator("code.flag-comparison-seed")
-      .allTextContents();
-    expect(revealedSeeds).toHaveLength(20);
-    for (let i = 0; i < 10; i++) {
-      expect(revealedSeeds[i * 2]).toBe(savedMidStudy.pairs[i].left.value);
-      expect(revealedSeeds[i * 2 + 1]).toBe(savedMidStudy.pairs[i].right.value);
-    }
-
-    // Verify zero horizontal overflow on reveal screen (both desktop and iPhone 15 390px)
     const revealOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth,
     );
     expect(revealOverflow).toBeLessThanOrEqual(1);
 
-    // Capture full-window desktop screenshot of final reveal screen
     if (SCREENSHOT_DIR && testInfo.project.name === "chromium") {
       fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
       await page.screenshot({
-        path: path.join(SCREENSHOT_DIR, "flag-comparison-reveal.png"),
-        fullPage: false,
+        path: path.join(SCREENSHOT_DIR, "flag-duel-results-desktop.png"),
+        fullPage: true,
       });
     }
 
-    // Export JSON and validate full schema + deterministic baseline/candidate replay
+    // Download JSON export
     const [download] = await Promise.all([
       page.waitForEvent("download"),
-      revealRegion.getByRole("button", { name: /export json/i }).click(),
+      resultsRegion.getByRole("button", { name: /download json/i }).click(),
     ]);
     const filePath = await download.path();
     expect(filePath).toBeTruthy();
     const exported = JSON.parse(
       fs.readFileSync(filePath!, "utf8"),
-    ) as ComparisonExportPayload;
-
-    expect(exported.schema).toBe(1);
-    expect(exported.studyVersion).toBe("v8-blind-comparison-1");
-    expect(exported.generatorRevision).toBe("v8-1");
-    expect(exported.studySeed).toBe(savedMidStudy.studySeed);
-    expect(exported.dimensions).toEqual({ width: 768, height: 512 });
-    expect(exported.profileApplied).toBe(false);
-    expect(exported.baselineMode).toBe("baseline");
-    expect(exported.candidateMode).toBe("candidate");
-    expect(exported.summary).toEqual({
-      baseline: expectedBaseline,
-      candidate: expectedCandidate,
-      neither: expectedNeither,
-      voted: 10,
-      total: 10,
-      completed: true,
-    });
+    ) as DuelTelemetryPayload;
+    expect(exported.studySeed).toBe(savedMidDuel.studySeed);
     expect(exported.pairs).toHaveLength(10);
 
-    // Replay pair 0's baseline and candidate seeds directly from exported JSON and verify SVG hash parity
-    const firstExportPair = exported.pairs[0];
-    expect(firstExportPair.leftSvgHash).toBeTruthy();
-    expect(firstExportPair.rightSvgHash).toBeTruthy();
-
-    const replayLeftMode =
-      firstExportPair.baselineSide === "left" ? "baseline" : "candidate";
-    const replayRightMode =
-      firstExportPair.baselineSide === "right" ? "baseline" : "candidate";
-    const [replayedLeft, replayedRight] = await Promise.all([
-      generateFlagV8(
-        firstExportPair.leftSeed,
-        exported.dimensions,
-        replayLeftMode,
-      ),
-      generateFlagV8(
-        firstExportPair.rightSeed,
-        exported.dimensions,
-        replayRightMode,
-      ),
-    ]);
-    expect(await hashSvg(renderFlagSvg(replayedLeft.flag, flagSymbols))).toBe(
-      firstExportPair.leftSvgHash,
-    );
-    expect(await hashSvg(renderFlagSvg(replayedRight.flag, flagSymbols))).toBe(
-      firstExportPair.rightSvgHash,
-    );
-
-    // Reloading after completion preserves the reveal screen
+    // Reloading after completion preserves results and does NOT re-send telemetry
     await page.reload();
     await expect(
-      page.getByRole("region", { name: /blind comparison results/i }),
+      page.getByRole("region", { name: /flag duel results/i }),
     ).toBeVisible({ timeout: 20_000 });
+    await page.waitForTimeout(300);
+    expect(telemetryPosts).toHaveLength(1);
+
+    // Open in Generator loads the winning seed directly on /
+    const firstWinnerSeed = await resultsRegion
+      .locator("li.flag-duel-winner-card code.flag-comparison-seed")
+      .first()
+      .textContent();
+    expect(firstWinnerSeed).toMatch(/^v1:[0-9a-f]{32}$/);
+    await resultsRegion
+      .locator("li.flag-duel-winner-card a.flag-duel-open-link")
+      .first()
+      .click();
+    await expect(page).toHaveURL(new RegExp(`seed=${encodeURIComponent(firstWinnerSeed!)}`));
+    await expect(page.getByLabel(/seed/i)).toHaveValue(firstWinnerSeed!);
   });
 });

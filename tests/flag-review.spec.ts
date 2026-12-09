@@ -37,7 +37,7 @@ function buildSeededSessionNearTarget(): ReviewSession {
 
     for (let c = 0; c < 9; c++) {
       const isFavored = c < 4;
-      const seedValue = `v4:seeded-${String(r).padStart(2, "0")}-${c}-${cardIndex}`;
+      const seedValue = `v1:seeded-${String(r).padStart(2, "0")}-${c}-${cardIndex}`;
       const svgHash = `hash-${String(r).padStart(2, "0")}-${c}-${cardIndex}`;
       cardIndex++;
 
@@ -79,7 +79,7 @@ function buildSeededSessionNearTarget(): ReviewSession {
 
       const motifIds: readonly SymbolId[] = isFavored ? [] : ["star"];
       cards.push({
-        seed: { version: "v4", value: seedValue },
+        seed: { version: "v1", value: seedValue },
         svgHash,
         compositionId: isFavored ? "divided-bicolor" : "bordered-emblem",
         motifIds,
@@ -159,10 +159,8 @@ test.describe("Flag review mode", () => {
     await clearReviewStorage(page);
     await page.reload();
 
-    await page.getByRole("button", { name: /rate flags/i }).click();
-    await expect(
-      page.getByText(/select the flags you would keep or download/i),
-    ).toBeVisible();
+    await page.getByRole("link", { name: /rate flags/i }).click();
+    await expect(page).toHaveURL(/\/rate$/);
 
     const firstRoundSeeds = await waitForReviewCards(page);
     expect(new Set(firstRoundSeeds).size).toBe(9);
@@ -241,9 +239,9 @@ test.describe("Flag review mode", () => {
     }
 
     // Leave review mode and return -> exact same 9 cards and selections restored
-    await page.getByRole("button", { name: /back to generator/i }).click();
-    await expect(page.getByRole("button", { name: /rate flags/i })).toBeVisible();
-    await page.getByRole("button", { name: /rate flags/i }).click();
+    await page.getByRole("link", { name: /flag generator/i }).click();
+    await expect(page.getByRole("link", { name: /rate flags/i })).toBeVisible();
+    await page.getByRole("link", { name: /rate flags/i }).click();
 
     const afterReturnSeeds = await waitForReviewCards(page);
     expect(afterReturnSeeds).toEqual(firstRoundSeeds);
@@ -253,7 +251,6 @@ test.describe("Flag review mode", () => {
 
     // Full page reload -> exact same open draft grid and selections restored from IndexedDB
     await page.reload();
-    await page.getByRole("button", { name: /rate flags/i }).click();
     const afterReloadSeeds = await waitForReviewCards(page);
     expect(afterReloadSeeds).toEqual(firstRoundSeeds);
     await expect(cards.nth(0)).toHaveAttribute("aria-pressed", "true");
@@ -284,35 +281,30 @@ test.describe("Flag review mode", () => {
     await expect(page.getByText(/1 round completed/i)).toBeVisible();
   });
 
-  test("fits a partial review, recommends immediately and remembers an explicit opt-out", async ({ page }) => {
+  test("fits a partial review and exposes preference results immediately", async ({ page }) => {
     await page.goto("/");
     const session = buildSeededSessionNearTarget();
     await seedReviewSessionInIndexedDB(page, { ...session, rounds: session.rounds.slice(0, 5) });
-    await page.reload();
 
-    const headerToggle = page.getByRole("button", { name: /recommended:/i });
-    await expect(headerToggle).toHaveAttribute("aria-pressed", "true");
-    await page.getByRole("button", { name: "Rate Flags" }).click();
+    await expect(page.getByRole("button", { name: /recommended:/i })).toHaveCount(0);
+    await page.getByRole("link", { name: "Rate Flags" }).click();
     await expect(page.getByText("20 / 100")).toBeVisible();
     await waitForReviewCards(page);
     await page.getByRole("button", { name: "View preference results" }).click();
     const results = page.getByRole("region", { name: "Personal flag preference results" });
     await expect(results.getByText("100.0%", { exact: true })).toBeVisible();
     await expect(results.getByRole("button", { name: "Download JSON" })).toBeEnabled();
-    await results.getByRole("button", { name: /recommended generate/i }).click();
-    await page.reload();
-    await expect(headerToggle).toHaveAttribute("aria-pressed", "false");
+    await expect(results.getByRole("button", { name: /recommended generate/i })).toHaveCount(0);
   });
 
-  test("crossing 100 approvals counts full last round, shows results, toggles recommendations, continues rating, and exports JSON", async ({
+  test("crossing 100 approvals counts full last round, shows results, continues rating, and exports JSON", async ({
     page,
   }, testInfo) => {
     await page.goto("/");
     await clearReviewStorage(page);
     await seedReviewSessionInIndexedDB(page, buildSeededSessionNearTarget());
-    await page.reload();
 
-    await page.getByRole("button", { name: /rate flags/i }).click();
+    await page.getByRole("link", { name: /rate flags/i }).click();
     await expect(page.getByText("96 / 100")).toBeVisible();
 
     const finalRoundSeeds = await waitForReviewCards(page);
@@ -332,19 +324,9 @@ test.describe("Flag review mode", () => {
     });
     await expect(resultsPanel).toBeVisible({ timeout: 20_000 });
     await expect(page.getByText("102 / 100")).toBeVisible();
-    await expect(resultsPanel.getByText("25")).toBeVisible();
+    await expect(resultsPanel.getByText("25", { exact: true })).toBeVisible();
     await expect(resultsPanel.getByText(/vs 50\.0% random baseline/i)).toBeVisible();
-
-    // A validated profile is on by default and the user can opt out.
-    const prefToggle = resultsPanel.getByRole("button", {
-      name: /recommended generate/i,
-    });
-    await expect(prefToggle).toBeEnabled();
-    await expect(prefToggle).toHaveAttribute("aria-pressed", "true");
-    await prefToggle.click();
-    await expect(prefToggle).toHaveAttribute("aria-pressed", "false");
-    await prefToggle.click();
-    await expect(prefToggle).toHaveAttribute("aria-pressed", "true");
+    await expect(resultsPanel.getByRole("button", { name: /recommended generate/i })).toHaveCount(0);
 
     // Capture full-window desktop screenshot of personal results panel
     if (testInfo.project.name === "chromium") {
@@ -379,10 +361,8 @@ test.describe("Flag review mode", () => {
     const bonusRoundSeeds = await waitForReviewCards(page);
     expect(bonusRoundSeeds).toHaveLength(9);
 
-    // Return to generator and verify Recommended toggle is active
-    await page.getByRole("button", { name: /back to generator/i }).click();
-    const headerToggle = page.getByRole("button", { name: /recommended:/i });
-    await expect(headerToggle).toBeVisible();
-    await expect(headerToggle).toHaveAttribute("aria-pressed", "true");
+    // Return to generator via header link
+    await page.getByRole("link", { name: /flag generator/i }).click();
+    await expect(page).toHaveURL(/\/$/);
   });
 });

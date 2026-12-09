@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { generateFlagBatch, type BatchFlag } from "../flags/batch.ts";
+import type { BatchFlag } from "../flags/batch.ts";
 import type { Seed } from "../flags/seed.ts";
-import type { FlagSize, LegacyLayout } from "../flags/types.ts";
+import type { FlagSize } from "../flags/types.ts";
+import { requestFlagBatch } from "./flag-api.ts";
 
 export type FlagBatchOptions = Readonly<{
   rootSeed: Seed;
@@ -9,7 +10,6 @@ export type FlagBatchOptions = Readonly<{
   size: FlagSize;
   seq: number;
   retryToken: number;
-  describeLegacy: (seed: number) => Promise<LegacyLayout>;
 }>;
 
 export type FlagBatchState = Readonly<{
@@ -26,19 +26,15 @@ type BatchRunState = Readonly<{
   error: string | null;
 }>;
 
-function formatSeedKey(seed: Seed): string {
-  return `${seed.version}:${seed.value}`;
-}
-
 /**
- * Streams a deterministic batch of flags for the active seed, count, and
- * dimensions while aborting superseded runs and filtering stale updates.
+ * Fetches a deterministic batch of flat flag SVGs from the server API for the
+ * active seed, count, and dimensions while aborting superseded runs.
  */
 export function useFlagBatch(options: FlagBatchOptions): FlagBatchState {
-  const { rootSeed, count, size, seq, retryToken, describeLegacy } = options;
+  const { rootSeed, count, size, seq, retryToken } = options;
   const { width, height } = size;
 
-  const batchKey = `${formatSeedKey(rootSeed)}|${count}|${width}x${height}|${seq}|${retryToken}`;
+  const batchKey = `${rootSeed.value}|${count}|${width}x${height}|${seq}|${retryToken}`;
   const batchGenRef = useRef(0);
   const activeBatchKeyRef = useRef("");
 
@@ -68,30 +64,22 @@ export function useFlagBatch(options: FlagBatchOptions): FlagBatchState {
       activeBatchKeyRef.current !== batchKey;
 
     async function runBatch() {
-      const targetSize: FlagSize = { width, height };
-      for await (const flag of generateFlagBatch(
+      const flags = await requestFlagBatch(
         {
-          rootSeed,
+          seed: rootSeed.value,
           count,
-          size: targetSize,
+          width,
+          height,
         },
-        describeLegacy,
         controller.signal,
-      )) {
-        if (isStale()) return;
-        setBatchRunState((prev) => {
-          const flags = prev.key === batchKey ? [...prev.flags, flag] : [flag];
-          return { key: batchKey, flags, done: false, error: null };
-        });
-      }
-
+      );
       if (isStale()) return;
-      setBatchRunState((prev) => ({
+      setBatchRunState({
         key: batchKey,
-        flags: prev.key === batchKey ? prev.flags : [],
+        flags,
         done: true,
         error: null,
-      }));
+      });
     }
 
     runBatch().catch((err: unknown) => {
@@ -110,7 +98,7 @@ export function useFlagBatch(options: FlagBatchOptions): FlagBatchState {
       controller.abort();
       activeBatchKeyRef.current = "";
     };
-  }, [batchKey, rootSeed, count, width, height, describeLegacy]);
+  }, [batchKey, rootSeed, count, width, height]);
 
   return useMemo<FlagBatchState>(
     () => ({

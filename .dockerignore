@@ -1,0 +1,14 @@
+.git
+.gitignore
+node_modules
+dist
+dist-ssr
+data
+src/pkg
+flag-processor/target
+test-output
+test-results
+playwright-report
+tests
+*.log
+.DS_Store

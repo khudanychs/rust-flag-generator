@@ -37,39 +37,22 @@ function cloneRound(round: ReviewRound): ReviewRound {
   };
 }
 
-function revisionMajorRank(revision: string): number {
-  const match = /^v(\d+)/.exec(revision);
-  return match ? Number(match[1]) : 0;
+function isV1Round(raw: unknown): raw is ReviewRound {
+  if (!raw || typeof raw !== 'object') return false;
+  const candidate = raw as Partial<ReviewRound>;
+  if (!Array.isArray(candidate.cards) || candidate.cards.length === 0) return false;
+  return candidate.cards.every((card) => {
+    const seed = card?.seed as { version?: unknown; value?: unknown } | undefined;
+    return (
+      seed?.version === 'v1' &&
+      typeof seed.value === 'string' &&
+      seed.value.startsWith('v1:')
+    );
+  });
 }
 
-/**
- * Advances `generatorRevision` monotonically to the highest seed edition present in
- * `incoming` without downgrading existing sessions or breaking legacy draft restore.
- */
-function resolveNextGeneratorRevision(currentRevision: string, incoming: ReviewRound): string {
-  let bestRevision = currentRevision;
-  let bestRank = revisionMajorRank(currentRevision);
-
-  const promote = (rank: number, revision: string) => {
-    if (rank > bestRank) {
-      bestRank = rank;
-      bestRevision = revision;
-    }
-  };
-
-  for (const card of incoming.cards) {
-    if (card.seed.version === 'v8') {
-      promote(8, revisionMajorRank(REVIEW_GENERATOR_REVISION) >= 8 ? REVIEW_GENERATOR_REVISION : 'v8-1');
-    } else if (card.seed.version === 'v7') {
-      promote(7, 'v7-1');
-    } else if (card.seed.version === 'v6') {
-      promote(6, 'v6-1');
-    } else if (card.seed.version === 'v5') {
-      promote(5, 'v5-1');
-    }
-  }
-
-  return bestRevision;
+function resolveNextGeneratorRevision(currentRevision: string): string {
+  return currentRevision || REVIEW_GENERATOR_REVISION;
 }
 
 function normalizeStoredSession(raw: unknown): ReviewSession {
@@ -86,12 +69,17 @@ function normalizeStoredSession(raw: unknown): ReviewSession {
   ) {
     return createEmptyReviewSession();
   }
+  const v1Rounds = candidate.rounds.filter(isV1Round).map(cloneRound);
+  const droppedLegacy = v1Rounds.length !== candidate.rounds.length;
   return {
     schema: 1,
-    generatorRevision: candidate.generatorRevision,
+    generatorRevision:
+      droppedLegacy || v1Rounds.length === 0
+        ? REVIEW_GENERATOR_REVISION
+        : candidate.generatorRevision,
     featureVersion: 1,
     target: 100,
-    rounds: candidate.rounds.map(cloneRound),
+    rounds: v1Rounds,
   };
 }
 
@@ -222,7 +210,7 @@ export function createReviewStore(options?: ReviewStoreOptions): ReviewStore {
 
         const nextSession: ReviewSession = {
           ...current,
-          generatorRevision: resolveNextGeneratorRevision(current.generatorRevision, incoming),
+          generatorRevision: resolveNextGeneratorRevision(current.generatorRevision),
           rounds: nextRounds,
         };
         committedSession = nextSession;

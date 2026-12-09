@@ -1,4 +1,4 @@
-import { V4_SIGNATURE_GRID_COLS as COLS, V4_SIGNATURE_GRID_ROWS as ROWS, type V4VisualSignature } from './v4/quality.ts';
+import { V4_SIGNATURE_GRID_COLS as COLS, V4_SIGNATURE_GRID_ROWS as ROWS, type V4VisualSignature } from './v1/quality.ts';
 
 // Sample the field at thumbnail scale. Each digit names a region color only within
 // this flag. Motif identities and palette values intentionally carry no weight.

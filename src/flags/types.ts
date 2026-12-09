@@ -59,21 +59,3 @@ export type FlagLayer =
   | { kind: 'symbol'; id: SymbolId; box: Box; fill: string };
 
 export type FlagDesign = Readonly<{ size: FlagSize; layers: readonly FlagLayer[] }>;
-
-export type LegacyLayout =
-  | {
-      type: 'horizontal_stripes' | 'vertical_stripes';
-      bands: number;
-      wideMiddle: boolean;
-      colors: string[];
-    }
-  | { type: 'canton' | 'chevron'; colors: string[] }
-  | { type: 'nordic_cross'; thicknessFrac: number; colors: string[] }
-  | { type: 'nordic_star'; thicknessFrac: number; starScale: number; colors: string[] }
-  | {
-      type: 'rising_sun';
-      rays: number;
-      cxFrac: number;
-      cyFrac: number;
-      colors: string[];
-    };

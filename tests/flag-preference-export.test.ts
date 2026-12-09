@@ -16,18 +16,12 @@ import {
   countApprovedFlags,
   createEmptyReviewSession,
   drawReviewRound,
-  hashSvg,
   type ReviewCard,
   type ReviewRound,
   type ReviewSession,
 } from '../src/flags/preferences/review.ts';
-import { generateModernFlag } from '../src/flags/generate-v6.ts';
-import { extractPreferenceFeatures } from '../src/flags/preferences/ranking.ts';
-import { renderFlagSvg } from '../src/flags/render.ts';
-import type { ModernSeed, V4Seed } from '../src/flags/seed.ts';
-import { structureKey } from '../src/flags/structure.ts';
-import { flagSymbols } from '../src/flags/symbols.ts';
-import { isApprovedSymbolId } from '../src/flags/v8/catalog.ts';
+import type { Seed } from '../src/flags/seed.ts';
+import { isApprovedSymbolId } from '../src/flags/v1/catalog.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -40,11 +34,11 @@ type AnalyzeModule = Readonly<{
 
 const { analyzeFlagPreferences } = (await import(scriptUrl.href)) as AnalyzeModule;
 
-function createDeterministicSeedFactory(prefix: string): () => V4Seed {
+function createDeterministicSeedFactory(prefix: string): () => Seed {
   let index = 0;
   return () => {
     index++;
-    return { version: 'v4', value: `v4:${prefix}-${index}` };
+    return { version: 'v1', value: `v1:${prefix}-${index}` };
   };
 }
 
@@ -144,7 +138,7 @@ async function withTempDir<T>(fn: (dir: string) => Promise<T>): Promise<T> {
 function parseReportedCardScores(markdown: string): Array<{ seed: string; score: number }> {
   const matches: Array<{ seed: string; score: number }> = [];
   const rowPattern =
-    /^\|\s*`(v[4-8]:[^`]+)`\s*\|\s*`[^`]+`\s*\|\s*`[^`]+`\s*\|\s*`[^`]+`\s*\|\s*`([^`]+)`\s*\|$/gm;
+    /^\|\s*`(v1:[^`]+)`\s*\|\s*`[^`]+`\s*\|\s*`[^`]+`\s*\|\s*`[^`]+`\s*\|\s*`([^`]+)`\s*\|$/gm;
 
   for (const match of markdown.matchAll(rowPattern)) {
     const seed = match[1];
@@ -291,7 +285,7 @@ describe('flag preference export and CLI analysis', () => {
       // 5. Selection outside the round
       const foreignSelectionPath = await writeMutated('foreign-selection', (draft) => {
         const rounds = draft.rounds as Array<{ selected: string[] }>;
-        rounds[0].selected = ['v4:not-in-this-round'];
+        rounds[0].selected = ['v1:not-in-this-round'];
       });
       await assert.rejects(
         () => analyzeFlagPreferences(foreignSelectionPath),
@@ -316,18 +310,18 @@ describe('flag preference export and CLI analysis', () => {
       });
       await assert.rejects(() => analyzeFlagPreferences(dupRoundIdPath), /Duplicate round id/);
 
-      // 8. Malformed v8 seed in export
-      const badV8SeedPath = await writeMutated('bad-v8-seed', (draft) => {
+      // 8. Malformed v1 seed in export
+      const badV1SeedPath = await writeMutated('bad-v1-seed', (draft) => {
         const rounds = draft.rounds as Array<{
           cards: Array<{ seed: { version: string; value: string } }>;
           selected: string[];
         }>;
-        rounds[0].cards[0].seed = { version: 'v8', value: 'v8:' };
+        rounds[0].cards[0].seed = { version: 'v1', value: 'v1:' };
         rounds[0].selected = [];
       });
       await assert.rejects(
-        () => analyzeFlagPreferences(badV8SeedPath),
-        /not a valid matching seed/,
+        () => analyzeFlagPreferences(badV1SeedPath),
+        /not a valid canonical v1 seed/,
       );
 
       // 9. Invalid JSON syntax
@@ -384,7 +378,7 @@ describe('flag preference export and CLI analysis', () => {
     });
   });
 
-  it('exports and analyzes a mixed v4/v5/v6/v7/v8 session with a favorited removed-symbol flag, Keep none, and open v8 draft via API & CLI', async () => {
+  it('exports and analyzes a v1 session with Keep none and open v1 draft via API & CLI', async () => {
     const controller = new AbortController();
     const random = createDeterministicRandom();
     let session = createEmptyReviewSession();
@@ -408,91 +402,27 @@ describe('flag preference export and CLI analysis', () => {
         : [mustInclude ?? round.cards[0].seed.value];
     };
 
-    const makeCard = async (seed: ModernSeed): Promise<ReviewCard> => {
-      const design = await generateModernFlag(seed, { width: 768, height: 512 });
-      const svg = renderFlagSvg(design.flag, flagSymbols);
-      return {
-        seed,
-        structure: structureKey(design.visualSignature),
-        svgHash: await hashSvg(svg),
-        compositionId: design.compositionId,
-        motifIds: [...design.motifIds],
-        features: extractPreferenceFeatures(design),
-      };
-    };
-
-    // 1. Confirmed v4 round with an older favorited flag carrying a removed symbol (`pine-tree`).
-    let v4Idx = 0;
-    const v4Round = await drawReviewRound(session, controller.signal, {
-      createSeed: () => ({ version: 'v4', value: `v4:mixed-export-${++v4Idx}` }),
-      random,
-    });
-    const removedV4Card = await makeCard({ version: 'v4', value: 'v4:removed-check-2' });
-    assert.ok(
-      removedV4Card.motifIds.some((id) => !isApprovedSymbolId(id)),
-      'Expected legacy v4 card to contain a removed (non-approved) symbol',
-    );
-    const v4WithRemoved: ReviewRound = {
-      ...v4Round,
-      cards: [removedV4Card, ...v4Round.cards.slice(1)],
-    };
-    appendRound(v4WithRemoved, pickBySingleMotif(v4WithRemoved, removedV4Card.seed.value), 'confirmed');
-
-    // 2. Confirmed v5 round
-    let v5Idx = 0;
-    const v5Round = await drawReviewRound(session, controller.signal, {
-      createSeed: () => ({ version: 'v5', value: `v5:mixed-export-${++v5Idx}` }),
-      random,
-    });
-    appendRound(v5Round, pickBySingleMotif(v5Round), 'confirmed');
-
-    // 3. Confirmed v6 round with a favorited removed-symbol flag (`caravel`).
-    let v6Idx = 0;
-    const v6Round = await drawReviewRound(session, controller.signal, {
-      createSeed: () => ({ version: 'v6', value: `v6:mixed-export-${++v6Idx}` }),
-      random,
-    });
-    const removedV6Card = await makeCard({ version: 'v6', value: 'v6:removed-check-2' });
-    assert.ok(removedV6Card.motifIds.some((id) => !isApprovedSymbolId(id)));
-    const v6WithRemoved: ReviewRound = {
-      ...v6Round,
-      cards: [removedV6Card, ...v6Round.cards.slice(1)],
-    };
-    appendRound(v6WithRemoved, pickBySingleMotif(v6WithRemoved, removedV6Card.seed.value), 'confirmed');
-
-    // 4. Confirmed v7 historic round (including removed historic symbol `plowshare`).
-    let v7Idx = 0;
-    const v7Base = await drawReviewRound(session, controller.signal, {
-      createSeed: () => ({ version: 'v6', value: `v6:mixed-v7-host-${++v7Idx}` }),
-      createHistoricSeed: () => ({ version: 'v7', value: `v7:mixed-export-${++v7Idx}` }),
-      random,
-    });
-    const removedV7Card = await makeCard({ version: 'v7', value: 'v7:removed-check-1' });
-    assert.ok(removedV7Card.motifIds.some((id) => !isApprovedSymbolId(id)));
-    const v7Round: ReviewRound = {
-      ...v7Base,
-      cards: [removedV7Card, ...v7Base.cards.slice(1)],
-    };
-    appendRound(v7Round, pickBySingleMotif(v7Round, removedV7Card.seed.value), 'confirmed');
-
-    // 5-6. Confirmed default v8 rounds
-    for (let i = 0; i < 2; i++) {
-      const defaultV8Round = await drawReviewRound(session, controller.signal, { random });
+    // 1-6. Confirmed v1 rounds (enough comparable rounds for heldOutPairAccuracy)
+    for (let i = 0; i < 6; i++) {
+      const v1Round = await drawReviewRound(session, controller.signal, { random });
       assert.ok(
-        defaultV8Round.cards.every((card) => card.seed.version === 'v8'),
-        'Expected default drawReviewRound to emit v8 cards',
+        v1Round.cards.every((card) => card.seed.version === 'v1'),
+        'Expected default drawReviewRound to emit v1 cards',
       );
-      appendRound(defaultV8Round, pickBySingleMotif(defaultV8Round), 'confirmed');
+      for (const card of v1Round.cards) {
+        assert.ok(card.motifIds.every((id) => isApprovedSymbolId(id)));
+      }
+      appendRound(v1Round, pickBySingleMotif(v1Round), 'confirmed');
     }
 
-    // 7. Confirmed Keep none v8 round
+    // 7. Confirmed Keep none v1 round
     const keepNoneRound = await drawReviewRound(session, controller.signal, { random });
-    assert.ok(keepNoneRound.cards.every((card) => card.seed.version === 'v8'));
+    assert.ok(keepNoneRound.cards.every((card) => card.seed.version === 'v1'));
     appendRound(keepNoneRound, [], 'confirmed');
 
-    // 8. Open v8 draft round
+    // 8. Open v1 draft round
     const openDraftRound = await drawReviewRound(session, controller.signal, { random });
-    assert.ok(openDraftRound.cards.every((card) => card.seed.version === 'v8'));
+    assert.ok(openDraftRound.cards.every((card) => card.seed.version === 'v1'));
     appendRound(openDraftRound, [openDraftRound.cards[0].seed.value], 'draft');
 
     const exportedJson = await exportReview(session).text();
@@ -510,7 +440,7 @@ describe('flag preference export and CLI analysis', () => {
     }
 
     await withTempDir(async (dir) => {
-      const exportPath = path.join(dir, 'mixed-v8-review-export.json');
+      const exportPath = path.join(dir, 'v1-review-export.json');
       await writeFile(exportPath, exportedJson, 'utf8');
 
       const report = await analyzeFlagPreferences(exportPath);

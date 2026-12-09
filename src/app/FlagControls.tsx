@@ -46,28 +46,30 @@ export function FlagControls(props: FlagControlsProps): JSX.Element {
 
   return (
     <div className="controls">
-      <label>
-        Width: {width}
-        <input
-          type="range"
-          min={64}
-          max={1024}
-          step={1}
-          value={width}
-          onChange={(e) => onWidthChange(Number(e.target.value))}
-        />
-      </label>
-      <label>
-        Height: {height}
-        <input
-          type="range"
-          min={64}
-          max={1024}
-          step={1}
-          value={height}
-          onChange={(e) => onHeightChange(Number(e.target.value))}
-        />
-      </label>
+      <div className="controls-dimensions">
+        <label>
+          <span>Width: {width}</span>
+          <input
+            type="range"
+            min={64}
+            max={1024}
+            step={1}
+            value={width}
+            onChange={(e) => onWidthChange(Number(e.target.value))}
+          />
+        </label>
+        <label>
+          <span>Height: {height}</span>
+          <input
+            type="range"
+            min={64}
+            max={1024}
+            step={1}
+            value={height}
+            onChange={(e) => onHeightChange(Number(e.target.value))}
+          />
+        </label>
+      </div>
 
       <form className="seed-form" onSubmit={onSubmit}>
         <div className="seed-field">
@@ -77,12 +79,12 @@ export function FlagControls(props: FlagControlsProps): JSX.Element {
             type="text"
             value={seedText}
             onChange={(e) => onSeedTextChange(e.target.value)}
-            placeholder="e.g. v8:42, v7:42, v6:42, v5:42, v4:42, v2:42, Czechia, or 0..1000000"
+            placeholder="e.g. v1:42 or Czechia"
           />
         </div>
 
         <div className="count-field">
-          <label htmlFor="batch-count-input">Batch count (1–10)</label>
+          <label htmlFor="batch-count-input">Batch (1–10)</label>
           <input
             id="batch-count-input"
             type="text"
@@ -97,32 +99,34 @@ export function FlagControls(props: FlagControlsProps): JSX.Element {
             Apply
           </button>
           <button type="button" className="generate" onClick={onGenerate}>
-            {isBatchPending ? "Generating…" : "🎲 Generate"}
+            {isBatchPending ? "Generating…" : "Generate"}
           </button>
         </div>
       </form>
 
-      <label>
-        Filter:
-        <select
-          value={filter}
-          onChange={(e) => onFilterChange(e.target.value as FilterType)}
-        >
-          <option value="none">None</option>
-          <option value="grayscale">Grayscale</option>
-          <option value="invert">Invert</option>
-          <option value="vignette">Vignette</option>
-        </select>
-      </label>
+      <div className="controls-effects">
+        <label>
+          <span>Filter</span>
+          <select
+            value={filter}
+            onChange={(e) => onFilterChange(e.target.value as FilterType)}
+          >
+            <option value="none">None</option>
+            <option value="grayscale">Grayscale</option>
+            <option value="invert">Invert</option>
+            <option value="vignette">Vignette</option>
+          </select>
+        </label>
 
-      <label className="toggle">
-        <input
-          type="checkbox"
-          checked={enableFabric}
-          onChange={(e) => onEnableFabricChange(e.target.checked)}
-        />
-        Enable 3D Fabric Effect
-      </label>
+        <label className="toggle">
+          <input
+            type="checkbox"
+            checked={enableFabric}
+            onChange={(e) => onEnableFabricChange(e.target.checked)}
+          />
+          <span>3D Fabric</span>
+        </label>
+      </div>
     </div>
   );
 }

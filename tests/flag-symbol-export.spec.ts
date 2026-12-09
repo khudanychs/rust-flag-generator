@@ -2,7 +2,7 @@ import { Buffer } from "node:buffer";
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { generateModernFlag } from "../src/flags/generate-v6.ts";
+import { generateFlag } from "../src/flags/generate.ts";
 import { PREFERENCE_FEATURE_KEYS } from "../src/flags/preferences/ranking.ts";
 import {
   hashSvg,
@@ -12,7 +12,7 @@ import {
   type ReviewSession,
 } from "../src/flags/preferences/review.ts";
 import { renderFlagSvg } from "../src/flags/render.ts";
-import { parseSeed, type ModernSeed } from "../src/flags/seed.ts";
+import { parseSeed, type Seed } from "../src/flags/seed.ts";
 import { flagSymbols } from "../src/flags/symbols.ts";
 import type { Box, FlagDesign, FlagSize, Point, SymbolId } from "../src/flags/types.ts";
 import type { FillProbe } from "./flag-symbol-fill.spec.ts";
@@ -34,70 +34,68 @@ const ALL_FILL_PROBES: ProbeMap = JSON.parse(
   fs.readFileSync(PROBE_FIXTURE_PATH, "utf8"),
 ) as ProbeMap;
 
-const LYRE_SEED = "v6:5ffcf47f6a47b08c55125d74140e10a1";
-const SEXTANT_SEED = "v6:e1500c507a6c4092946cc775ceaa4017";
-const UNTOUCHED_MOTIF_SEED = "v6:untouched-check-1"; // crescent
+const COMPASS_SEED = "v1:probe-190";
+const SEXTANT_SEED = "v1:probe-21";
+const UNTOUCHED_MOTIF_SEED = "v1:probe-172"; // crescent
 
-// Genuine pre-fix SHA-256 hashes captured from the untouched repository prior to symbol repairs.
-const PRE_FIX_LYRE_SVG_HASH =
-  "8e819cd488411d66318cfbe6ec1b9c028e4216d67c7bf7faca6310e894a3a4a5";
-const PRE_FIX_UNTOUCHED_CRESCENT_SVG_HASH =
-  "a2463406f81186d9e86c43765717c26530193c4cabd72f4f0893e87c6224f136";
+const STALE_COMPASS_SVG_HASH = "0".repeat(64);
+const CURRENT_UNTOUCHED_CRESCENT_SVG_HASH =
+  "e632e72b869e08967d27c3ca08aa59f6e8fd1e275adfbd3889f7df1e5e0e2980";
 
-const PRE_FIX_GEOMETRIC_FILLERS: ReadonlyArray<{
+const V1_GEOMETRIC_FILLERS: ReadonlyArray<{
   seed: string;
   compositionId: string;
   structure: string;
   svgHash: string;
 }> = [
   {
-    seed: "v6:draft-filler-2",
-    compositionId: "wedge-pall/bicolor/edged",
+    seed: "v1:draft-filler-0",
+    compositionId: "divided-quartered",
     structure:
-      "001222222222100022222222210001111111222100000000221000000000200000000000000100000000000000000000/",
-    svgHash: "55114912420bff5ee75ab8f0f67d05ae676314867d1349263d23c833d407c6c8",
+      "000000111111000000111111000000111111000000111111111111000000111111000000111111000000111111000000/",
+    svgHash: "f4f026b9c3afff4dfe66404945d27ec737423f1cc7a8676701c4b07ef6175c98",
   },
   {
-    seed: "v6:draft-filler-7",
+    seed: "v1:draft-filler-1",
+    compositionId: "diagonal-bend/falling/split",
+    structure:
+      "000111111111000011111111220000111111222000011111222220000111222222000011222222220000222222222000/",
+    svgHash: "489edd53dfd04381cb8b7b84f0ea9ddae45d73517004d66df59e3307010614cd",
+  },
+  {
+    seed: "v1:draft-filler-3",
+    compositionId: "wedge-pall/bicolor",
+    structure:
+      "001111111111100111111111110001111111111000000000111000000000100022222222000222222222022222222222/",
+    svgHash: "10b99ae3299ee9d76e9ef7e6dff0a3565aad7da05c8e768ade15e50199ff8d1f",
+  },
+  {
+    seed: "v1:draft-filler-5",
+    compositionId: "cross-symmetric",
+    structure:
+      "000001100000000001100000000001100000111111111111111111111111000001100000000001100000000001100000/",
+    svgHash: "61b5a6a9d12c2230ea18963ffd399824f929a31114692e37b5262f5fccf59c74",
+  },
+  {
+    seed: "v1:draft-filler-6",
+    compositionId: "bordered-panel/split",
+    structure:
+      "000000000000011111111110011111111110011111111110022222222220022222222220022222222220000000000000/",
+    svgHash: "d92b6f6c061edae932024f596e39192385e143936beb3cbfdf40cd9d88ce933f",
+  },
+  {
+    seed: "v1:draft-filler-9",
+    compositionId: "wedge-double",
+    structure:
+      "000000000001100000000011110000000011111000000111110000000111100000000011100000000001000000000000/",
+    svgHash: "d5bed525f85836faf477ec33c58c219b85069cebdf1c89344651b4ea78355a6f",
+  },
+  {
+    seed: "v1:draft-filler-10",
     compositionId: "cross-quartered/nordic",
     structure:
       "000012222222000012222222000012222222111111111111111111111111222210000000222210000000222210000000/",
-    svgHash: "096d1e5b70e1c9b84126b0ed22714ad0175b142bb1a7a0af121b7058fdf255cf",
-  },
-  {
-    seed: "v6:draft-filler-12",
-    compositionId: "wedge-hoist/edged",
-    structure:
-      "011111111111002111111111000011111111000001111111000021111111000111111111021111111111211111111111/",
-    svgHash: "b000eb97307079d30d5e0f1b37c5cea5c780d9a558e8dc24f305a713d83aab8a",
-  },
-  {
-    seed: "v6:draft-filler-13",
-    compositionId: "wedge-hoist",
-    structure:
-      "011111111111001111111111000011111111000000111111000001111111000111111111001111111111111111111111/",
-    svgHash: "8eee463c09a36aa6af033408eeb012685ab6d8f06ced6a9ea6549c513bbb2547",
-  },
-  {
-    seed: "v6:draft-filler-16",
-    compositionId: "divided-vertical/tricolor",
-    structure:
-      "000011112222000011112222000011112222000011112222000011112222000011112222000011112222000011112222/",
-    svgHash: "75c4024db7d3f6ca2812c43d8cf50a08322c8d4433f47ebe937e79bfcefe3ec8",
-  },
-  {
-    seed: "v6:draft-filler-17",
-    compositionId: "wedge-chevron/contrast",
-    structure:
-      "001111111111200011111111220001111111222200111111222000111111220011111111000111111111011111111111/",
-    svgHash: "c5cd0a0570fb92d5c121cb8fc813bb45e202fad62a7b66a74285d92ea97cd4eb",
-  },
-  {
-    seed: "v6:draft-filler-19",
-    compositionId: "bordered-panel/split/edged",
-    structure:
-      "000000000000011111111120011111111120011111111120033333333320033333333320022222222220000000000000/",
-    svgHash: "23b9bde2f98e81afabdd7df9180b419d068dac67d2c70ee4f51d7bf7a9047967",
+    svgHash: "371eafe501bec688ce593c7c7cea71a3cbbf58c67b9d6d8664f2d764c0d84242",
   },
 ];
 
@@ -141,7 +139,7 @@ async function ensureFlat768x512Controls(page: Page): Promise<void> {
   await page.getByLabel(/filter/i).selectOption("none");
   await page.getByLabel(/width/i).fill(String(CANONICAL_SIZE.width));
   await page.getByLabel(/height/i).fill(String(CANONICAL_SIZE.height));
-  await page.getByLabel(/batch count/i).fill("1");
+  await page.getByLabel(/batch/i).fill("1");
 }
 
 async function applySeedViaUi(page: Page, seed: string): Promise<void> {
@@ -372,11 +370,11 @@ export async function verifySymbolExports(
 
   const parsed = parseSeed(seed);
   expect(parsed.ok, `Invalid seed "${seed}"`).toBe(true);
-  if (!parsed.ok || (parsed.seed.version !== "v4" && parsed.seed.version !== "v5" && parsed.seed.version !== "v6" && parsed.seed.version !== "v7")) {
-    throw new Error(`verifySymbolExports expects a modern seed (v4-v7), got "${seed}"`);
+  if (!parsed.ok) {
+    throw new Error(`verifySymbolExports expects a v1 seed, got "${seed}"`);
   }
 
-  const design = await generateModernFlag(parsed.seed, CANONICAL_SIZE);
+  const design = await generateFlag(parsed.seed, CANONICAL_SIZE);
   const symbolLayer = design.flag.layers.find((layer) => layer.kind === "symbol");
   expect(symbolLayer, `Expected symbol layer in ${seed}`).toBeDefined();
   if (!symbolLayer || symbolLayer.kind !== "symbol") {
@@ -568,9 +566,9 @@ function buildConfirmedRound(roundId: string, prefix: string, approvedCount: num
   const cards: ReviewCard[] = [];
   const selected: string[] = [];
   for (let i = 0; i < 9; i++) {
-    const seedValue = `v6:${prefix}-${i}`;
+    const seedValue = `v1:${prefix}-${i}`;
     cards.push({
-      seed: { version: "v6", value: seedValue },
+      seed: { version: "v1", value: seedValue },
       svgHash: `confirmed-hash-${prefix}-${i}`,
       compositionId: "divided-horizontal/bicolor",
       motifIds: [],
@@ -588,32 +586,28 @@ function buildConfirmedRound(roundId: string, prefix: string, approvedCount: num
   };
 }
 
-function buildDraftWithPreFixLyreSession(): ReviewSession {
+function buildDraftWithStaleCompassSession(): ReviewSession {
   const confirmedRound1 = buildConfirmedRound("round-confirmed-01", "prior-r1", 3);
   const confirmedRound2 = buildConfirmedRound("round-confirmed-02", "prior-r2", 2);
 
-  const lyreCard: ReviewCard = {
-    seed: { version: "v6", value: LYRE_SEED },
-    compositionId: "diagonal-bend/rising/center",
-    structure:
-      "000000001111000000011111000001111100000011111000001111100000011111000000111100000000111000000000/5",
-    svgHash: PRE_FIX_LYRE_SVG_HASH,
-    motifIds: ["lyre"],
+  const compassCard: ReviewCard = {
+    seed: { version: "v1", value: COMPASS_SEED },
+    compositionId: "bordered-panel/emblem",
+    svgHash: STALE_COMPASS_SVG_HASH,
+    motifIds: ["compass-rose"],
     features: emptyFeatures(),
   };
 
   const untouchedCard: ReviewCard = {
-    seed: { version: "v6", value: UNTOUCHED_MOTIF_SEED },
-    compositionId: "wedge-chevron/contrast/hoist",
-    structure:
-      "000111111111200011111111220000111111222200011111222000011111220001111111000111111111001111111111/4",
-    svgHash: PRE_FIX_UNTOUCHED_CRESCENT_SVG_HASH,
+    seed: { version: "v1", value: UNTOUCHED_MOTIF_SEED },
+    compositionId: "cross-symmetric/hub/edged",
+    svgHash: CURRENT_UNTOUCHED_CRESCENT_SVG_HASH,
     motifIds: ["crescent"],
     features: emptyFeatures(),
   };
 
-  const fillerCards: ReviewCard[] = PRE_FIX_GEOMETRIC_FILLERS.map((entry) => ({
-    seed: { version: "v6", value: entry.seed },
+  const fillerCards: ReviewCard[] = V1_GEOMETRIC_FILLERS.map((entry) => ({
+    seed: { version: "v1", value: entry.seed },
     compositionId: entry.compositionId,
     structure: entry.structure,
     svgHash: entry.svgHash,
@@ -622,15 +616,15 @@ function buildDraftWithPreFixLyreSession(): ReviewSession {
   }));
 
   const draftRound: ReviewRound = {
-    id: "round-draft-prefix-lyre",
-    cards: [lyreCard, untouchedCard, ...fillerCards],
-    selected: [LYRE_SEED, UNTOUCHED_MOTIF_SEED],
+    id: "round-draft-stale-compass",
+    cards: [compassCard, untouchedCard, ...fillerCards],
+    selected: [COMPASS_SEED, UNTOUCHED_MOTIF_SEED],
     status: "draft",
   };
 
   return {
     schema: 1,
-    generatorRevision: "v7-1",
+    generatorRevision: "v1-1",
     featureVersion: 1,
     target: 100,
     rounds: [confirmedRound1, confirmedRound2, draftRound],
@@ -638,22 +632,22 @@ function buildDraftWithPreFixLyreSession(): ReviewSession {
 }
 
 test.describe("symbol export parity and draft restoration", () => {
-  test("verifies repaired lyre and sextant via UI Apply across preview, flat SVG, and original PNG", async ({
+  test("verifies compass-rose and sextant via UI Apply across preview, flat SVG, and original PNG", async ({
     page,
   }, testInfo) => {
-    const lyreProbes = ALL_FILL_PROBES.lyre;
+    const compassProbes = ALL_FILL_PROBES["compass-rose"];
     const sextantProbes = ALL_FILL_PROBES.sextant;
-    expect(lyreProbes?.length).toBeGreaterThan(0);
+    expect(compassProbes?.length).toBeGreaterThan(0);
     expect(sextantProbes?.length).toBeGreaterThan(0);
 
     await page.goto("/");
     await expect(galleryCards(page).first()).toHaveAttribute("data-status", "ready");
 
-    await verifySymbolExports(page, LYRE_SEED, lyreProbes!);
+    await verifySymbolExports(page, COMPASS_SEED, compassProbes!);
     if (testInfo.project.name === "chromium") {
       fs.mkdirSync(ARTIFACT_DIR, { recursive: true });
       await page.screenshot({
-        path: path.join(ARTIFACT_DIR, "app-verify-lyre-export.png"),
+        path: path.join(ARTIFACT_DIR, "app-verify-compass-export.png"),
         fullPage: false,
       });
     }
@@ -668,26 +662,24 @@ test.describe("symbol export parity and draft restoration", () => {
     }
   });
 
-  test("announces drawing change on pre-fix lyre draft while preserving selections, votes, stored hashes, and untouched motif hashes", async ({
+  test("announces drawing change on stale draft card while preserving selections, votes, stored hashes, and untouched motif hashes", async ({
     page,
   }, testInfo) => {
-    // 1. Programmatically verify untouched crescent motif kept its exact pre-fix svgHash,
-    //    while repaired lyre changed and is the sole mismatch in the 9-card draft round.
     const untouchedParsed = parseSeed(UNTOUCHED_MOTIF_SEED);
     expect(untouchedParsed.ok).toBe(true);
-    const untouchedDesign = await generateModernFlag(
-      (untouchedParsed as { ok: true; seed: ModernSeed }).seed,
+    const untouchedDesign = await generateFlag(
+      (untouchedParsed as { ok: true; seed: Seed }).seed,
       CANONICAL_SIZE,
     );
     const currentUntouchedHash = await hashSvg(renderFlagSvg(untouchedDesign.flag, flagSymbols));
-    expect(currentUntouchedHash).toBe(PRE_FIX_UNTOUCHED_CRESCENT_SVG_HASH);
+    expect(currentUntouchedHash).toBe(CURRENT_UNTOUCHED_CRESCENT_SVG_HASH);
 
-    const session = buildDraftWithPreFixLyreSession();
+    const session = buildDraftWithStaleCompassSession();
     const draftRound = session.rounds[2];
     const verification = await verifyDraftRound(draftRound);
     expect(verification.ok).toBe(false);
     if (!verification.ok) {
-      expect(verification.mismatches).toEqual([LYRE_SEED]);
+      expect(verification.mismatches).toEqual([COMPASS_SEED]);
     }
 
     // 2. Seed isolated IndexedDB session and open Rate Flags in the real app.
@@ -696,7 +688,7 @@ test.describe("symbol export parity and draft restoration", () => {
     await seedReviewSessionInIndexedDB(page, session);
     await page.reload();
 
-    await page.getByRole("button", { name: /rate flags/i }).click();
+    await page.getByRole("link", { name: /rate flags/i }).click();
 
     // 3. Mismatch notice announces the 1 changed card while restoring all 9 cards.
     const mismatchBanner = page.locator(".error-banner[role='alert']");
@@ -714,7 +706,7 @@ test.describe("symbol export parity and draft restoration", () => {
     // 4. User's in-progress selection and prior confirmed votes remain strictly preserved.
     await expect(page.getByText("5 / 100")).toBeVisible();
     await expect(page.getByText(/2 rounds completed/i)).toBeVisible();
-    await expect(cards.nth(0)).toHaveAttribute("data-seed", LYRE_SEED);
+    await expect(cards.nth(0)).toHaveAttribute("data-seed", COMPASS_SEED);
     await expect(cards.nth(0)).toHaveAttribute("aria-pressed", "true");
     await expect(cards.nth(1)).toHaveAttribute("data-seed", UNTOUCHED_MOTIF_SEED);
     await expect(cards.nth(1)).toHaveAttribute("aria-pressed", "true");
@@ -739,10 +731,10 @@ test.describe("symbol export parity and draft restoration", () => {
     expect(storedAfterOpen!.rounds[1].status).toBe("confirmed");
     expect(storedAfterOpen!.rounds[1].selected).toEqual(session.rounds[1].selected);
     expect(storedAfterOpen!.rounds[2].status).toBe("draft");
-    expect(storedAfterOpen!.rounds[2].selected).toEqual([LYRE_SEED, UNTOUCHED_MOTIF_SEED]);
-    expect(storedAfterOpen!.rounds[2].cards[0].svgHash).toBe(PRE_FIX_LYRE_SVG_HASH);
+    expect(storedAfterOpen!.rounds[2].selected).toEqual([COMPASS_SEED, UNTOUCHED_MOTIF_SEED]);
+    expect(storedAfterOpen!.rounds[2].cards[0].svgHash).toBe(STALE_COMPASS_SVG_HASH);
     expect(storedAfterOpen!.rounds[2].cards[1].svgHash).toBe(
-      PRE_FIX_UNTOUCHED_CRESCENT_SVG_HASH,
+      CURRENT_UNTOUCHED_CRESCENT_SVG_HASH,
     );
   });
 });

@@ -1,0 +1,26 @@
+services:
+  flag-generator:
+    build: .
+    container_name: flag-generator
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3000"
+      FLAG_TELEMETRY_PATH: /data/compare-telemetry.jsonl
+    volumes:
+      - flag-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    cpus: "1.0"
+
+volumes:
+  flag-data:

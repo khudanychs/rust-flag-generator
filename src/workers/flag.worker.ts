@@ -1,9 +1,6 @@
 /// <reference lib="webworker" />
 
-import init, {
-  apply_flag_effects,
-  describe_layout,
-} from "../pkg/flag_processor.js";
+import init, { apply_flag_effects } from "../pkg/flag_processor.js";
 
 // Re-declare `self` so `postMessage` resolves to the worker overload
 // (the app tsconfig only ships the DOM lib by default, which would
@@ -12,43 +9,17 @@ declare const self: DedicatedWorkerGlobalScope;
 
 export type FlagSize = Readonly<{ width: number; height: number }>;
 
-export type LegacyLayout =
-  | {
-      type: "horizontal_stripes" | "vertical_stripes";
-      bands: number;
-      wideMiddle: boolean;
-      colors: string[];
-    }
-  | { type: "canton" | "chevron"; colors: string[] }
-  | { type: "nordic_cross"; thicknessFrac: number; colors: string[] }
-  | {
-      type: "nordic_star";
-      thicknessFrac: number;
-      starScale: number;
-      colors: string[];
-    }
-  | {
-      type: "rising_sun";
-      rays: number;
-      cxFrac: number;
-      cyFrac: number;
-      colors: string[];
-    };
-
-export type WorkerRequest =
-  | { id: number; action: "describe"; seed: number }
-  | {
-      id: number;
-      action: "effects";
-      size: FlagSize;
-      pixels: ArrayBuffer;
-      fabric: boolean;
-      filter: "none" | "grayscale" | "invert" | "vignette";
-      fabricSeed?: number;
-    };
+export type WorkerRequest = {
+  id: number;
+  action: "effects";
+  size: FlagSize;
+  pixels: ArrayBuffer;
+  fabric: boolean;
+  filter: "none" | "grayscale" | "invert" | "vignette";
+  fabricSeed?: number;
+};
 
 export type WorkerResponse =
-  | { id: number; action: "describe"; layout: LegacyLayout }
   | { id: number; action: "effects"; pixels: ArrayBuffer }
   | { id: number; action: "error"; message: string };
 
@@ -82,102 +53,6 @@ function isPositiveInt(value: unknown): value is number {
   return isFiniteNumber(value) && Number.isInteger(value) && value > 0;
 }
 
-function isHexColorArray(value: unknown, expectedLength: number): value is string[] {
-  return (
-    Array.isArray(value) &&
-    value.length === expectedLength &&
-    value.every(
-      (item) => typeof item === "string" && /^#[0-9a-fA-F]{6}$/.test(item)
-    )
-  );
-}
-
-function parseLegacyLayout(rawJson: string): LegacyLayout {
-  const parsed: unknown = JSON.parse(rawJson);
-  if (!isPlainObject(parsed) || typeof parsed.type !== "string") {
-    throw new Error("Invalid layout descriptor: expected object with string type");
-  }
-
-  switch (parsed.type) {
-    case "horizontal_stripes":
-    case "vertical_stripes": {
-      if (
-        !isPositiveInt(parsed.bands) ||
-        typeof parsed.wideMiddle !== "boolean" ||
-        !isHexColorArray(parsed.colors, parsed.bands)
-      ) {
-        throw new Error(`Invalid ${parsed.type} layout descriptor`);
-      }
-      return {
-        type: parsed.type,
-        bands: parsed.bands,
-        wideMiddle: parsed.wideMiddle,
-        colors: parsed.colors,
-      };
-    }
-    case "canton":
-    case "chevron": {
-      if (!isHexColorArray(parsed.colors, 2)) {
-        throw new Error(`Invalid ${parsed.type} layout descriptor`);
-      }
-      return {
-        type: parsed.type,
-        colors: parsed.colors,
-      };
-    }
-    case "nordic_cross": {
-      if (
-        !isFiniteNumber(parsed.thicknessFrac) ||
-        parsed.thicknessFrac <= 0 ||
-        !isHexColorArray(parsed.colors, 2)
-      ) {
-        throw new Error("Invalid nordic_cross layout descriptor");
-      }
-      return {
-        type: "nordic_cross",
-        thicknessFrac: parsed.thicknessFrac,
-        colors: parsed.colors,
-      };
-    }
-    case "nordic_star": {
-      if (
-        !isFiniteNumber(parsed.thicknessFrac) ||
-        parsed.thicknessFrac <= 0 ||
-        !isFiniteNumber(parsed.starScale) ||
-        parsed.starScale <= 0 ||
-        !isHexColorArray(parsed.colors, 3)
-      ) {
-        throw new Error("Invalid nordic_star layout descriptor");
-      }
-      return {
-        type: "nordic_star",
-        thicknessFrac: parsed.thicknessFrac,
-        starScale: parsed.starScale,
-        colors: parsed.colors,
-      };
-    }
-    case "rising_sun": {
-      if (
-        !isPositiveInt(parsed.rays) ||
-        !isFiniteNumber(parsed.cxFrac) ||
-        !isFiniteNumber(parsed.cyFrac) ||
-        !isHexColorArray(parsed.colors, 2)
-      ) {
-        throw new Error("Invalid rising_sun layout descriptor");
-      }
-      return {
-        type: "rising_sun",
-        rays: parsed.rays,
-        cxFrac: parsed.cxFrac,
-        cyFrac: parsed.cyFrac,
-        colors: parsed.colors,
-      };
-    }
-    default:
-      throw new Error(`Unsupported layout type: ${parsed.type}`);
-  }
-}
-
 function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   if (
     bytes.buffer instanceof ArrayBuffer &&
@@ -206,16 +81,6 @@ export async function handleRequest(
   const id = request.id;
 
   try {
-    if (request.action === "describe") {
-      if (!isFiniteNumber(request.seed)) {
-        return { id, action: "error", message: "Seed must be a finite number" };
-      }
-
-      await ensureInit();
-      const layout = parseLegacyLayout(describe_layout(request.seed));
-      return { id, action: "describe", layout };
-    }
-
     if (request.action === "effects") {
       const { size, pixels, fabric, filter, fabricSeed } = request;
       if (

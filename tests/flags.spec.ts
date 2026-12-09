@@ -226,7 +226,7 @@ export async function verifyResponsiveGallery(
   await page.setViewportSize({ width: viewportWidth, height: viewportHeight });
   await page.goto("/");
   await setBatchCount(page, 10);
-  await setSeed(page.getByLabel(/seed/i), "v3:42");
+  await setSeed(page.getByLabel(/seed/i), "v1:42");
   await waitForGalleryReady(page, 10);
 
   const layoutMetrics = await page.evaluate(() => {
@@ -685,7 +685,7 @@ export async function verifyFlatSvgWithFabric(page: Page): Promise<void> {
   if (await fabricCheckbox.isChecked()) {
     await fabricCheckbox.uncheck();
   }
-  await setSeed(page.getByLabel(/seed/i), "v3:42");
+  await setSeed(page.getByLabel(/seed/i), "v1:42");
   await waitForGalleryReady(page, 1);
 
   const baselineSvg = await downloadCardSvg(page, 0);
@@ -721,7 +721,7 @@ test("resizes to 768x512, verifies PNG/SVG exports, and matches PNG to SVG with 
 
   await page.getByLabel(/width/i).fill("768");
   await page.getByLabel(/height/i).fill("512");
-  await setSeed(page.getByLabel(/seed/i), 10);
+  await setSeed(page.getByLabel(/seed/i), "v1:vig-0");
   await page.getByLabel(/filter/i).selectOption("none");
   await waitForGalleryReady(page, 1);
 
@@ -861,7 +861,7 @@ test("applies vignette using actual non-square dimensions while keeping SVG expo
 
   await page.getByLabel(/width/i).fill("768");
   await page.getByLabel(/height/i).fill("256");
-  await setSeed(page.getByLabel(/seed/i), 10);
+  await setSeed(page.getByLabel(/seed/i), "v1:vig-0");
   await page.getByLabel(/filter/i).selectOption("none");
   await waitForGalleryReady(page, 1);
 
@@ -948,13 +948,13 @@ test("rapid switching of batch counts, dimensions, seeds, and filters settles on
   await widthInput.fill("640");
   await heightInput.fill("384");
   await setBatchCount(page, 6);
-  await setSeed(seedInput, "v3:11");
+  await setSeed(seedInput, "v1:11");
   await filterSelect.selectOption("invert");
 
   await widthInput.fill("512");
   await heightInput.fill("512");
   await setBatchCount(page, 10);
-  await setSeed(seedInput, "v3:22");
+  await setSeed(seedInput, "v1:22");
   await filterSelect.selectOption("grayscale");
 
   await widthInput.fill("640");
@@ -993,8 +993,8 @@ test("rapid switching of batch counts, dimensions, seeds, and filters settles on
   assertImagesMatch(settledPng, expectedPng, 0, "settled PNG vs clean-state PNG");
 });
 
-test.describe("Phase B v2 & v3 seed parsing, gallery batching, and responsive UX", () => {
-  test("defaults to v8 at 3:2 aspect ratio, count=1, generates random v8 seeds, and exports matching PNG/SVG", async ({
+test.describe("v1 seed parsing, gallery batching, and responsive UX", () => {
+  test("defaults to v1 at 3:2 aspect ratio, count=1, generates random v1 seeds, and exports matching PNG/SVG", async ({
     page,
   }) => {
     await page.goto("/");
@@ -1002,8 +1002,8 @@ test.describe("Phase B v2 & v3 seed parsing, gallery batching, and responsive UX
 
     const seedInput = page.getByLabel(/seed/i);
     const initialSeed = await seedInput.inputValue();
-    expect(initialSeed).toMatch(/^v8:[0-9a-f]{32}$/);
-    await expect(page.locator('label[for="seed-input"]')).toContainText("Seed (v8)");
+    expect(initialSeed).toMatch(/^v1:[0-9a-f]{32}$/);
+    await expect(page.locator('label[for="seed-input"]')).toContainText("Seed (v1)");
     await expect(galleryCards(page).first()).toHaveAttribute("data-seed", initialSeed);
 
     const countInput = page.getByLabel(/count|batch/i);
@@ -1015,7 +1015,7 @@ test.describe("Phase B v2 & v3 seed parsing, gallery batching, and responsive UX
     await waitForGalleryReady(page, 1);
 
     const randomSeedValue = await seedInput.inputValue();
-    expect(randomSeedValue).toMatch(/^v8:[0-9a-f]{32}$/);
+    expect(randomSeedValue).toMatch(/^v1:[0-9a-f]{32}$/);
     expect(randomSeedValue).not.toBe(initialSeed);
     await expect(galleryCards(page).first()).toHaveAttribute("data-seed", randomSeedValue);
     await expect(galleryCards(page).first().locator(".gallery-card-seed")).toHaveText(
@@ -1029,7 +1029,7 @@ test.describe("Phase B v2 & v3 seed parsing, gallery batching, and responsive UX
 
     const exportedPng = await decodePngInBrowser(page, pngBytes);
     const rasterizedSvg = await rasterizeSvgInBrowser(page, svgText, size.width, size.height);
-    assertImagesMatch(exportedPng, rasterizedSvg, 2, "random v8 PNG vs rasterized SVG");
+    assertImagesMatch(exportedPng, rasterizedSvg, 2, "random v1 PNG vs rasterized SVG");
   });
 
   test("reproduces identical SVG and PNG across independent browser sessions", async ({
@@ -1057,13 +1057,13 @@ test.describe("Phase B v2 & v3 seed parsing, gallery batching, and responsive UX
       }
     };
 
-    const session1 = await runSession("v3:3");
-    const session2 = await runSession("v3:3");
+    const session1 = await runSession("v1:3");
+    const session2 = await runSession("v1:3");
     expect(session2.svg).toBe(session1.svg);
     assertImagesMatch(session2.png, session1.png, 0, "cross-session PNG reproducibility");
   });
 
-  test("distinguishes v1 '2' vs 'v2:2' vs 'v3:2', large decimals, and reports untruncated >256-byte error", async ({
+  test("normalizes canonical '2' to 'v1:2', supports text seeds, large decimals, and reports untruncated >256-byte error", async ({
     page,
   }) => {
     await page.goto("/");
@@ -1076,20 +1076,20 @@ test.describe("Phase B v2 & v3 seed parsing, gallery batching, and responsive UX
 
     await setSeed(seedInput, "2");
     await waitForGalleryReady(page, 1);
-    const v1Svg = await downloadCardSvg(page, 0);
+    const bare2Svg = await downloadCardSvg(page, 0);
 
-    await setSeed(seedInput, "v2:2");
+    await setSeed(seedInput, "v1:2");
     await waitForGalleryReady(page, 1);
-    const v2Svg = await downloadCardSvg(page, 0);
-    expect(v2Svg).not.toBe(v1Svg);
+    const v1Prefix2Svg = await downloadCardSvg(page, 0);
+    expect(v1Prefix2Svg).toBe(bare2Svg);
 
-    await setSeed(seedInput, "v3:2");
+    await setSeed(seedInput, "Czechia");
     await waitForGalleryReady(page, 1);
-    const v3Svg = await downloadCardSvg(page, 0);
-    const v3Png = await decodePngInBrowser(page, await downloadCardPng(page, 0));
-    const v3Raster = await rasterizeSvgInBrowser(page, v3Svg, 768, 512);
-    expect(v3Svg).not.toBe(v2Svg);
-    assertImagesMatch(v3Png, v3Raster, 2, "v3:2 PNG vs rasterized SVG");
+    const textSvg = await downloadCardSvg(page, 0);
+    const textPng = await decodePngInBrowser(page, await downloadCardPng(page, 0));
+    const textRaster = await rasterizeSvgInBrowser(page, textSvg, 768, 512);
+    expect(textSvg).not.toBe(v1Prefix2Svg);
+    assertImagesMatch(textPng, textRaster, 2, "Czechia PNG vs rasterized SVG");
 
     await setSeed(seedInput, "999999999999999999999999999991");
     await waitForGalleryReady(page, 1);
@@ -1106,12 +1106,12 @@ test.describe("Phase B v2 & v3 seed parsing, gallery batching, and responsive UX
     await expect(errorEl).toBeVisible();
     await expect(errorEl).toContainText(tooLong);
 
-    await setSeed(seedInput, "v2:15");
+    await setSeed(seedInput, "v1:15");
     await waitForGalleryReady(page, 1);
     const recoveredSvg = await downloadCardSvg(page, 0);
     const recoveredPng = await decodePngInBrowser(page, await downloadCardPng(page, 0));
     const recoveredRaster = await rasterizeSvgInBrowser(page, recoveredSvg, 768, 512);
-    assertImagesMatch(recoveredPng, recoveredRaster, 2, "recovered v2:15 PNG vs SVG");
+    assertImagesMatch(recoveredPng, recoveredRaster, 2, "recovered v1:15 PNG vs SVG");
   });
 
   test("renders 10-card batch, exports last card PNG/SVG cleanly, wraps long seeds, and announces live status", async ({
@@ -1124,7 +1124,7 @@ test.describe("Phase B v2 & v3 seed parsing, gallery batching, and responsive UX
     await page.getByLabel(/height/i).fill("512");
     await page.getByLabel(/filter/i).selectOption("none");
     await setBatchCount(page, 10);
-    const longSeed = `v3:${"long-seed-segment-".repeat(12)}end`;
+    const longSeed = `v1:${"long-seed-segment-".repeat(12)}end`;
     await setSeed(page.getByLabel(/seed/i), longSeed);
     await waitForGalleryReady(page, 10);
 
@@ -1185,7 +1185,7 @@ test.describe("Phase B v2 & v3 seed parsing, gallery batching, and responsive UX
 
     const seedInput = page.getByLabel(/seed/i);
     await seedInput.focus();
-    await seedInput.fill("v3:24");
+    await seedInput.fill("v1:24");
     await page.keyboard.press("Enter");
     await waitForGalleryReady(page, 1);
 
@@ -1298,7 +1298,7 @@ test.describe("Phase B v2 & v3 seed parsing, gallery batching, and responsive UX
       expect(shortWindowScroll.scrollHeight).toBeGreaterThan(shortWindowScroll.clientHeight);
       expect(shortWindowScroll.scrollTop).toBeGreaterThan(0);
 
-      await page.setViewportSize({ width: 1024, height: 650 });
+      await page.setViewportSize({ width: 1024, height: 360 });
       await setSeed(page.getByLabel(/seed/i), `PREFIX_${"x".repeat(250)}_SUFFIX`);
       await expect(page.getByRole("alert")).toBeVisible();
       await page.evaluate(() => window.scrollTo(0, 200));
@@ -1314,7 +1314,7 @@ test.describe("Phase B v2 & v3 seed parsing, gallery batching, and responsive UX
       expect(errorScroll.scrollTop).toBeGreaterThan(0);
 
       await setBatchCount(page, 10);
-      await setSeed(page.getByLabel(/seed/i), "v3:42");
+      await setSeed(page.getByLabel(/seed/i), "v1:42");
       await waitForGalleryReady(page, 10);
       await page.evaluate(() => window.scrollTo(0, 200));
       const batchScroll = await page.evaluate(() => {
@@ -1329,7 +1329,25 @@ test.describe("Phase B v2 & v3 seed parsing, gallery batching, and responsive UX
       expect(batchScroll.scrollTop).toBeGreaterThan(0);
     }
 
-    // Verify 320px mobile single-card mode preserves stability and zero horizontal overflow.
+    // Verify 390x844 mobile single-card mode preserves >= 44px touch targets and zero horizontal overflow.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await waitForGalleryReady(page, 1);
+    const mobile390 = await page.evaluate(() => {
+      const smallButtons = Array.from(document.querySelectorAll("button"))
+        .map((btn) => {
+          const r = btn.getBoundingClientRect();
+          return { text: btn.textContent?.trim() ?? "", w: r.width, h: r.height };
+        })
+        .filter((b) => b.w > 0 && b.h > 0 && (b.h < 44 || b.w < 44));
+      return {
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+        smallButtons,
+      };
+    });
+    expect(mobile390.overflow).toBeLessThanOrEqual(1);
+    expect(mobile390.smallButtons).toEqual([]);
+
     await page.setViewportSize({ width: 320, height: 568 });
     await page.goto("/");
     await waitForGalleryReady(page, 1);
@@ -1347,32 +1365,23 @@ test.describe("Phase B v2 & v3 seed parsing, gallery batching, and responsive UX
   });
 });
 
-test.describe("v8 UI generation, re-apply, export, legacy replay, and cancellation", () => {
-  test("re-applies displayed v8 seed via Apply across preview/SVG/PNG, preserves legacy removed-symbol seeds, and keeps 130 /symbols archive intact", async ({
+test.describe("v1 UI generation, re-apply, export, and cancellation", () => {
+  test("re-applies displayed v1 seed via Apply across preview/SVG/PNG and keeps 130 /symbols archive intact on localhost", async ({
     page,
   }) => {
     await page.goto("/");
     await waitForGalleryReady(page, 1);
 
     const seedInput = page.getByLabel(/seed/i);
-    await setSeed(seedInput, "v4:explicit-history-check");
+    await setSeed(seedInput, "v1:explicit-history-check");
     await waitForGalleryReady(page, 1);
     const baselineExplicitSvg = await downloadCardSvg(page, 0);
 
-    // Legacy seed with a removed (non-approved) symbol (`caravel`) renders and exports deterministically.
-    await setSeed(seedInput, "v6:removed-check-2");
-    await waitForGalleryReady(page, 1);
-    await expect(page.locator('label[for="seed-input"]')).toContainText("Seed (v6)");
-    const legacyRemovedSvg = await downloadCardSvg(page, 0);
-    const legacyRemovedPng = await decodePngInBrowser(page, await downloadCardPng(page, 0));
-    const legacyRemovedRaster = await rasterizeSvgInBrowser(page, legacyRemovedSvg, 768, 512);
-    assertImagesMatch(legacyRemovedPng, legacyRemovedRaster, 2, "legacy removed-symbol PNG vs SVG");
-
-    // Build session history via Generate and a 4-card v8 batch.
+    // Build session history via Generate and a 4-card v1 batch.
     await page.getByRole("button", { name: /generate/i }).click();
     await expect(galleryCards(page).first()).not.toHaveAttribute(
       "data-seed",
-      "v6:removed-check-2",
+      "v1:explicit-history-check",
     );
     await waitForGalleryReady(page, 1);
 
@@ -1381,11 +1390,11 @@ test.describe("v8 UI generation, re-apply, export, legacy replay, and cancellati
     await waitForGalleryReady(page, 4);
 
     const selectedRootSeed = await seedInput.inputValue();
-    expect(selectedRootSeed).toMatch(/^v8:[0-9a-f]{32}$/);
+    expect(selectedRootSeed).toMatch(/^v1:[0-9a-f]{32}$/);
     await expect(galleryCards(page).first()).toHaveAttribute("data-seed", selectedRootSeed);
 
     const card3Seed = await galleryCards(page).nth(2).getAttribute("data-seed");
-    expect(card3Seed).toMatch(/^v8:[0-9a-f]{32}$/);
+    expect(card3Seed).toMatch(/^v1:[0-9a-f]{32}$/);
 
     const card3PreviewSvg = await galleryCards(page)
       .nth(2)
@@ -1402,9 +1411,9 @@ test.describe("v8 UI generation, re-apply, export, legacy replay, and cancellati
     expect(parsePngDimensions(card3FlatPngBytes)).toEqual({ width: 768, height: 512 });
     const card3FlatPng = await decodePngInBrowser(page, card3FlatPngBytes);
     const card3Raster = await rasterizeSvgInBrowser(page, card3FlatSvg, 768, 512);
-    assertImagesMatch(card3FlatPng, card3Raster, 2, "v8 card 3 flat PNG vs SVG");
+    assertImagesMatch(card3FlatPng, card3Raster, 2, "v1 card 3 flat PNG vs SVG");
 
-    // Verify v8 SVG stays byte-identical and PNG reflects 3D fabric when enabled.
+    // Verify v1 SVG stays byte-identical and PNG reflects 3D fabric when enabled.
     const fabricCheckbox = page.getByLabel(/fabric/i);
     await fabricCheckbox.check();
     await waitForGalleryReady(page, 4);
@@ -1412,7 +1421,7 @@ test.describe("v8 UI generation, re-apply, export, legacy replay, and cancellati
     const card3FabricSvg = await downloadCardSvg(page, 2);
     expect(
       Buffer.from(card3FabricSvg, "utf8").equals(Buffer.from(card3FlatSvg, "utf8")),
-      "v8 flat SVG export must stay byte-identical when 3D fabric is enabled",
+      "v1 flat SVG export must stay byte-identical when 3D fabric is enabled",
     ).toBe(true);
 
     const card3FabricPngBytes = await downloadCardPng(page, 2);
@@ -1422,18 +1431,18 @@ test.describe("v8 UI generation, re-apply, export, legacy replay, and cancellati
     for (let i = 0; i < card3FabricPng.data.length; i++) {
       if (card3FabricPng.data[i] !== card3FlatPng.data[i]) diffBytes++;
     }
-    expect(diffBytes, "v8 PNG with fabric must differ from flat PNG").toBeGreaterThan(0);
+    expect(diffBytes, "v1 PNG with fabric must differ from flat PNG").toBeGreaterThan(0);
 
     await fabricCheckbox.uncheck();
     await waitForGalleryReady(page, 4);
 
-    // Re-apply card #3's displayed v8 seed via Apply at count=1 and verify identical preview, SVG, and PNG.
+    // Re-apply card #3's displayed v1 seed via Apply at count=1 and verify identical preview, SVG, and PNG.
     await setBatchCount(page, 1);
     await seedInput.fill(card3Seed!);
     await page.getByRole("button", { name: /apply/i }).click();
     await waitForGalleryReady(page, 1);
     await expect(galleryCards(page).first()).toHaveAttribute("data-seed", card3Seed!);
-    await expect(page.locator('label[for="seed-input"]')).toContainText("Seed (v8)");
+    await expect(page.locator('label[for="seed-input"]')).toContainText("Seed (v1)");
 
     const reappliedPreviewSvg = await galleryCards(page)
       .first()
@@ -1447,18 +1456,14 @@ test.describe("v8 UI generation, re-apply, export, legacy replay, and cancellati
     const reappliedPng = await decodePngInBrowser(page, await downloadCardPng(page, 0));
     expect(reappliedPreviewSvg).toBe(card3FlatSvg);
     expect(reappliedSvg).toBe(card3FlatSvg);
-    assertImagesMatch(reappliedPng, card3FlatPng, 0, "re-applied v8 seed PNG");
+    assertImagesMatch(reappliedPng, card3FlatPng, 0, "re-applied v1 seed PNG");
 
-    // Explicit Apply legacy seed outputs must remain unaffected by v8 session history.
-    await setSeed(seedInput, "v4:explicit-history-check");
+    // Explicit Apply seed outputs must remain unaffected by v1 session history.
+    await setSeed(seedInput, "v1:explicit-history-check");
     await waitForGalleryReady(page, 1);
     expect(await downloadCardSvg(page, 0)).toBe(baselineExplicitSvg);
 
-    await setSeed(seedInput, "v6:removed-check-2");
-    await waitForGalleryReady(page, 1);
-    expect(await downloadCardSvg(page, 0)).toBe(legacyRemovedSvg);
-
-    // /symbols archive keeps all 130 IDs untouched.
+    // /symbols archive keeps all 130 IDs untouched on localhost dev.
     await page.goto("/symbols");
     await expect(page.getByRole("status")).toContainText("of 130 marked");
     await expect(page.locator(".symbol-card")).toHaveCount(130);
@@ -1470,33 +1475,15 @@ test.describe("v8 UI generation, re-apply, export, legacy replay, and cancellati
     await page.goto("/");
     await waitForGalleryReady(page, 1);
 
-    await page.evaluate(() => {
-      const proto = SubtleCrypto.prototype;
-      const origDigest = proto.digest;
-      const decoder = new TextDecoder();
-      const ctrl = {
-        pauseGenerateV4: false,
-        pendingResolvers: [] as Array<() => void>,
-      };
-      (window as unknown as { __v4CancelCtrl: typeof ctrl }).__v4CancelCtrl = ctrl;
-
-      proto.digest = async function (
-        algorithm: AlgorithmIdentifier,
-        data: BufferSource,
-      ): Promise<ArrayBuffer> {
-        if (ctrl.pauseGenerateV4) {
-          const bytes =
-            data instanceof ArrayBuffer
-              ? new Uint8Array(data)
-              : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-          if (decoder.decode(bytes).startsWith("v8:")) {
-            await new Promise<void>((resolve) => {
-              ctrl.pendingResolvers.push(resolve);
-            });
-          }
-        }
-        return origDigest.call(this, algorithm, data);
-      };
+    let pauseRandom = false;
+    const pendingResolvers: Array<() => void> = [];
+    await page.route("**/api/flags/random", async (route) => {
+      if (pauseRandom) {
+        await new Promise<void>((resolve) => {
+          pendingResolvers.push(resolve);
+        });
+      }
+      await route.continue().catch(() => {});
     });
 
     const seedInput = page.getByLabel(/seed/i);
@@ -1504,99 +1491,49 @@ test.describe("v8 UI generation, re-apply, export, legacy replay, and cancellati
     const applyBtn = page.getByRole("button", { name: /apply/i });
 
     // 1. Interrupt active Generate with Apply.
-    await page.evaluate(() => {
-      const win = window as unknown as {
-        __v4CancelCtrl: { pauseGenerateV4: boolean; pendingResolvers: Array<() => void> };
-      };
-      win.__v4CancelCtrl.pauseGenerateV4 = true;
-    });
+    pauseRandom = true;
     await generateBtn.click();
     await expect(generateBtn).toHaveText("Generating…");
-    await page.waitForFunction(() => {
-      const win = window as unknown as {
-        __v4CancelCtrl: { pendingResolvers: Array<() => void> };
-      };
-      return win.__v4CancelCtrl.pendingResolvers.length > 0;
-    });
+    await expect.poll(() => pendingResolvers.length).toBeGreaterThan(0);
 
-    await page.evaluate(() => {
-      const win = window as unknown as {
-        __v4CancelCtrl: { pauseGenerateV4: boolean };
-      };
-      win.__v4CancelCtrl.pauseGenerateV4 = false;
-    });
-    await seedInput.fill("v4:apply-interrupts-generate");
+    pauseRandom = false;
+    await seedInput.fill("v1:apply-interrupts-generate");
     await applyBtn.click();
     await expect(galleryCards(page).first()).toHaveAttribute(
       "data-seed",
-      "v4:apply-interrupts-generate",
+      "v1:apply-interrupts-generate",
     );
     await waitForGalleryReady(page, 1);
 
-    await page.evaluate(() => {
-      const win = window as unknown as {
-        __v4CancelCtrl: { pendingResolvers: Array<() => void> };
-      };
-      const resolvers = win.__v4CancelCtrl.pendingResolvers.splice(0);
-      for (const resolve of resolvers) resolve();
-    });
+    for (const resolve of pendingResolvers.splice(0)) resolve();
     await page.waitForTimeout(80);
-    await expect(seedInput).toHaveValue("v4:apply-interrupts-generate");
+    await expect(seedInput).toHaveValue("v1:apply-interrupts-generate");
     await expect(galleryCards(page).first()).toHaveAttribute(
       "data-seed",
-      "v4:apply-interrupts-generate",
+      "v1:apply-interrupts-generate",
     );
 
     // 2. Interrupt active Generate (#1) with a newer Generate (#2).
-    await page.evaluate(() => {
-      const win = window as unknown as {
-        __v4CancelCtrl: {
-          pauseGenerateV4: boolean;
-          pendingResolvers: Array<() => void>;
-          gen1Resolvers?: Array<() => void>;
-        };
-      };
-      win.__v4CancelCtrl.pauseGenerateV4 = true;
-    });
+    pauseRandom = true;
     await generateBtn.click();
     await expect(generateBtn).toHaveText("Generating…");
-    await page.waitForFunction(() => {
-      const win = window as unknown as {
-        __v4CancelCtrl: { pendingResolvers: Array<() => void> };
-      };
-      return win.__v4CancelCtrl.pendingResolvers.length > 0;
-    });
+    await expect.poll(() => pendingResolvers.length).toBeGreaterThan(0);
 
-    await page.evaluate(() => {
-      const win = window as unknown as {
-        __v4CancelCtrl: {
-          pauseGenerateV4: boolean;
-          pendingResolvers: Array<() => void>;
-          gen1Resolvers?: Array<() => void>;
-        };
-      };
-      win.__v4CancelCtrl.gen1Resolvers = win.__v4CancelCtrl.pendingResolvers.splice(0);
-      win.__v4CancelCtrl.pauseGenerateV4 = false;
-    });
+    const gen1Resolvers = pendingResolvers.splice(0);
+    pauseRandom = false;
 
     await generateBtn.click();
     await expect(galleryCards(page).first()).not.toHaveAttribute(
       "data-seed",
-      "v4:apply-interrupts-generate",
+      "v1:apply-interrupts-generate",
     );
     await waitForGalleryReady(page, 1);
 
     const gen2Seed = await galleryCards(page).first().getAttribute("data-seed");
-    expect(gen2Seed).toMatch(/^v8:[0-9a-f]{32}$/);
+    expect(gen2Seed).toMatch(/^v1:[0-9a-f]{32}$/);
     await expect(seedInput).toHaveValue(gen2Seed!);
 
-    await page.evaluate(() => {
-      const win = window as unknown as {
-        __v4CancelCtrl: { gen1Resolvers?: Array<() => void> };
-      };
-      for (const resolve of win.__v4CancelCtrl.gen1Resolvers ?? []) resolve();
-      win.__v4CancelCtrl.gen1Resolvers = [];
-    });
+    for (const resolve of gen1Resolvers) resolve();
     await page.waitForTimeout(80);
     await expect(seedInput).toHaveValue(gen2Seed!);
     await expect(galleryCards(page).first()).toHaveAttribute("data-seed", gen2Seed!);

@@ -5,9 +5,7 @@ import {
   createReviewStore,
   exportReview,
 } from '../src/app/review-store.ts';
-import { generateModernFlag } from '../src/flags/generate-v6.ts';
-import { generateFlagV4, type V4Design } from '../src/flags/generate-v4.ts';
-import { generateHistoricFlag, HISTORIC_MOTIF_IDS } from '../src/flags/generate-v7.ts';
+import { generateFlag, type GeneratedFlag } from '../src/flags/generate.ts';
 import {
   REVIEW_GENERATOR_REVISION,
   REVIEW_ROUND_SIZE,
@@ -24,18 +22,18 @@ import {
   type ReviewSession,
 } from '../src/flags/preferences/review.ts';
 import { renderFlagSvg } from '../src/flags/render.ts';
-import type { V4Seed, V6Seed, V7Seed } from '../src/flags/seed.ts';
+import type { Seed } from '../src/flags/seed.ts';
 import {
   COMPOSITION_SIMILARITY_THRESHOLD,
   compositionDistance,
 } from '../src/flags/structure.ts';
-import { flagSymbols, type HistoricMotifId } from '../src/flags/symbols.ts';
+import { flagSymbols } from '../src/flags/symbols.ts';
 import {
   APPROVED_HISTORIC_SYMBOL_IDS,
   APPROVED_SYMBOL_ID_SET,
-} from '../src/flags/v8/catalog.ts';
+} from '../src/flags/v1/catalog.ts';
 import type { FlagSize, SymbolId } from '../src/flags/types.ts';
-import { areV4VisualsSimilar, type V4VisualSignature } from '../src/flags/v4/quality.ts';
+import { areV4VisualsSimilar, type V4VisualSignature } from '../src/flags/v1/quality.ts';
 
 const CANONICAL_SIZE: FlagSize = { width: 768, height: 512 };
 
@@ -265,7 +263,7 @@ function createMockIndexedDB(options?: {
 
 function makeSyntheticCard(index: number, overrides?: Partial<ReviewCard>): ReviewCard {
   return {
-    seed: { version: 'v4', value: `v4:synthetic-seed-${index}` },
+    seed: { version: 'v1', value: `v1:synthetic-seed-${index}` },
     svgHash: `hash-${index.toString(16).padStart(60, '0')}`,
     compositionId: 'divided-bicolor',
     motifIds: [],
@@ -291,11 +289,11 @@ function makeSyntheticRound(
   return { id, cards, selected, status };
 }
 
-function makeDeterministicSeedFactory(prefix: string): () => V4Seed {
+function makeDeterministicSeedFactory(prefix: string): () => Seed {
   let counter = 0;
   return () => {
     counter += 1;
-    return { version: 'v4', value: `v4:${prefix}-${counter}` };
+    return { version: 'v1', value: `v1:${prefix}-${counter}` };
   };
 }
 
@@ -328,7 +326,7 @@ test('drawReviewRound enforces 3 geometric + 3 single-motif + 3 free quota, shuf
   const bucketSequence: string[] = [];
 
   for (const card of round.cards) {
-    assert.equal(card.seed.version, 'v4');
+    assert.equal(card.seed.version, 'v1');
     assert.equal(seenSeeds.has(card.seed.value), false);
     assert.equal(seenHashes.has(card.svgHash), false);
     seenSeeds.add(card.seed.value);
@@ -344,7 +342,7 @@ test('drawReviewRound enforces 3 geometric + 3 single-motif + 3 free quota, shuf
       assert.equal(Number.isFinite(val), true, `Feature ${key} must be finite`);
     }
 
-    const design = await generateModernFlag(card.seed, CANONICAL_SIZE);
+    const design = await generateFlag(card.seed, CANONICAL_SIZE);
     const symbolLayerCount = design.flag.layers.filter((l) => l.kind === 'symbol').length;
     if (symbolLayerCount === 0) {
       geometricCount++;
@@ -384,30 +382,30 @@ test('drawReviewRound deduplicates seeds and svgHashes across the entire session
     status: 'confirmed',
   };
 
-  // Create a seed factory that first replays all 9 seeds from round1, then fresh seeds.
-  const replaySeeds = round1.cards.map((c) => {
-    assert.equal(c.seed.version, 'v4');
+  // Create a seed factory that first replays 4 seen seeds from round1 (below MAX_CONSECUTIVE_DUPLICATES), then fresh seeds.
+  const replaySeeds = round1.cards.slice(0, 4).map((c) => {
+    assert.equal(c.seed.version, 'v1');
     return c.seed;
   });
   const freshFactory = makeDeterministicSeedFactory('dedupe-r2');
   let replayIdx = 0;
-  const seedFactoryWithDuplicates = (): V4Seed => {
+  const seedFactoryWithDuplicates = (): Seed => {
     if (replayIdx < replaySeeds.length) {
       return replaySeeds[replayIdx++];
     }
     return freshFactory();
   };
 
-  // Also wrap generateFlagV4 so the first fresh seed produces an IDENTICAL design (and thus svgHash)
+  // Also wrap generateFlag so the first fresh seed produces an IDENTICAL design (and thus svgHash)
   // to round1.cards[0], testing svgHash deduplication even when seed.value differs!
-  const duplicateDesign = await generateModernFlag(round1.cards[0].seed, CANONICAL_SIZE);
+  const duplicateDesign = await generateFlag(round1.cards[0].seed, CANONICAL_SIZE);
   let injectedDuplicateSvg = false;
-  const generateWithSvgCollision: typeof generateFlagV4 = async (seed, size, opts) => {
-    if (!injectedDuplicateSvg && seed.value.startsWith('v4:dedupe-r2-')) {
+  const generateWithSvgCollision = async (seed: Seed, size: FlagSize): Promise<GeneratedFlag> => {
+    if (!injectedDuplicateSvg && seed.value.startsWith('v1:dedupe-r2-')) {
       injectedDuplicateSvg = true;
       return duplicateDesign;
     }
-    return generateFlagV4(seed, size, opts);
+    return generateFlag(seed, size);
   };
 
   const sessionWithRound1: ReviewSession = {
@@ -417,7 +415,7 @@ test('drawReviewRound deduplicates seeds and svgHashes across the entire session
 
   const round2 = await drawReviewRound(sessionWithRound1, controller.signal, {
     createSeed: seedFactoryWithDuplicates,
-    generateV4: generateWithSvgCollision,
+    generateFlag: generateWithSvgCollision,
     random: makeDeterministicRandom(12),
   });
 
@@ -486,12 +484,12 @@ test('drawReviewRound honors AbortSignal before and during candidate generation'
     () =>
       drawReviewRound(session, midAbort.signal, {
         createSeed: makeDeterministicSeedFactory('abort-mid'),
-        generateV4: async (seed, size, opts) => {
+        generateFlag: async (seed, size) => {
           calls++;
           if (calls === 2) {
             midAbort.abort();
           }
-          return generateFlagV4(seed, size, opts);
+          return generateFlag(seed, size);
         },
       }),
     (err: unknown) => err instanceof Error && err.name === 'AbortError',
@@ -504,7 +502,7 @@ test('drawReviewRound throws a clear retryable error when candidate budget is ex
   const controller = new AbortController();
 
   // Mock generator always returns a purely geometric flag, so single-motif quota can never be met.
-  const geometricOnly = async (seed: V4Seed, size: FlagSize): Promise<V4Design> => {
+  const geometricOnly = async (seed: Seed, size: FlagSize): Promise<GeneratedFlag> => {
     const colorHex = `#${(seed.value.length * 17 % 255).toString(16).padStart(2, '0')}3366`;
     return {
       flag: {
@@ -527,7 +525,7 @@ test('drawReviewRound throws a clear retryable error when candidate budget is ex
       drawReviewRound(session, controller.signal, {
         maxCandidates: 10,
         createSeed: makeDeterministicSeedFactory('budget-exhaust'),
-        generateV4: geometricOnly as typeof generateFlagV4,
+        generateFlag: geometricOnly,
       }),
     /within 10 candidates.*Please retry/i,
   );
@@ -783,7 +781,7 @@ test('exportReview produces valid JSON Blob and validateReviewSessionJson catche
     rounds: [
       {
         ...r1,
-        selected: [r1.cards[0].seed.value, r1.cards[0].seed.value, 'v4:not-in-round'],
+        selected: [r1.cards[0].seed.value, r1.cards[0].seed.value, 'v1:not-in-round'],
       },
     ],
   });
@@ -793,46 +791,28 @@ test('exportReview produces valid JSON Blob and validateReviewSessionJson catche
     assert.ok(badSelected.errors.some((e) => e.includes('does not belong')));
   }
 
-  // Invalid v7/v8 seed value or mismatched version/value is rejected
-  const badV7Seed = validateReviewSessionJson({
+  // Invalid v1 seed value or mismatched version/value is rejected
+  const badV1Seed = validateReviewSessionJson({
     ...session,
     rounds: [
       {
         ...r1,
         cards: [
-          { ...r1.cards[0], seed: { version: 'v7', value: 'v7:' } },
-          { ...r1.cards[1], seed: { version: 'v7', value: 'v6:mismatched' } },
-          { ...r1.cards[2], seed: { version: 'v8', value: 'v8:' } },
-          { ...r1.cards[3], seed: { version: 'v8', value: 'v6:mismatched-v8' } },
-          ...r1.cards.slice(4),
+          { ...r1.cards[0], seed: { version: 'v1', value: 'v1:' } },
+          { ...r1.cards[1], seed: { version: 'v0' as 'v1', value: 'v0:mismatched' } },
+          ...r1.cards.slice(2),
         ],
         selected: [],
       },
     ],
   });
-  assert.equal(badV7Seed.ok, false);
-  if (!badV7Seed.ok) {
-    assert.ok(badV7Seed.errors.length >= 4);
+  assert.equal(badV1Seed.ok, false);
+  if (!badV1Seed.ok) {
+    assert.ok(badV1Seed.errors.length >= 2);
   }
 });
 
-function makeDeterministicV6SeedFactory(prefix: string): () => V6Seed {
-  let counter = 0;
-  return () => {
-    counter += 1;
-    return { version: 'v6', value: `v6:${prefix}-${counter}` };
-  };
-}
-
-function makeDeterministicV7SeedFactory(prefix: string): () => V7Seed {
-  let counter = 0;
-  return () => {
-    counter += 1;
-    return { version: 'v7', value: `v7:${prefix}-${counter}` };
-  };
-}
-
-test('drawReviewRound default v8 sampling draws diverse vote-independent rounds with no mandatory historic quota', async () => {
+test('drawReviewRound default v1 sampling draws diverse vote-independent rounds with no mandatory historic quota', async () => {
   const controller = new AbortController();
   const random = makeDeterministicRandom(2026);
   let session = createEmptyReviewSession();
@@ -855,12 +835,12 @@ test('drawReviewRound default v8 sampling draws diverse vote-independent rounds 
     for (const card of round.cards) {
       assert.equal(
         card.seed.version,
-        'v8',
-        `Expected v8 card in default round, got ${card.seed.version}`,
+        'v1',
+        `Expected v1 card in default round, got ${card.seed.version}`,
       );
       assert.ok(card.structure, 'Expected structural key on default card');
 
-      const design = await generateModernFlag(card.seed, CANONICAL_SIZE);
+      const design = await generateFlag(card.seed, CANONICAL_SIZE);
       const svg = renderFlagSvg(design.flag, flagSymbols);
       assert.equal(await hashSvg(svg), card.svgHash);
 
@@ -869,7 +849,7 @@ test('drawReviewRound default v8 sampling draws diverse vote-independent rounds 
       if (symbolLayerCount === 1) singleMotifCount++;
 
       for (const m of card.motifIds) {
-        assert.ok(APPROVED_SYMBOL_ID_SET.has(m), `Unexpected non-approved v8 symbol ${m}`);
+        assert.ok(APPROVED_SYMBOL_ID_SET.has(m), `Unexpected non-approved v1 symbol ${m}`);
         assert.equal(roundEmblems.has(m), false, `Duplicate emblem ${m} in round ${r}`);
         roundEmblems.add(m);
         if (approvedHistoricSet.has(m)) approvedHistoricCount++;
@@ -914,250 +894,56 @@ test('drawReviewRound default v8 sampling draws diverse vote-independent rounds 
   );
 });
 
-test('drawReviewRound explicit legacy historic targeting rotates least-shown v7 motifs when requested', async () => {
-  const controller = new AbortController();
-  const random = makeDeterministicRandom(2026);
-  let session = createEmptyReviewSession();
-  const createV6 = makeDeterministicV6SeedFactory('legacy-hist-v6');
-  const createV7 = makeDeterministicV7SeedFactory('legacy-hist-v7');
-
-  const historicSet = new Set<string>(HISTORIC_MOTIF_IDS);
-  const shownCounts = new Map<HistoricMotifId, number>(
-    HISTORIC_MOTIF_IDS.map((id) => [id, 0]),
-  );
-
-  for (let r = 0; r < 12; r++) {
-    const round = await drawReviewRound(session, controller.signal, {
-      createSeed: createV6,
-      createHistoricSeed: createV7,
-      random,
-    });
-    assert.equal(round.cards.length, REVIEW_ROUND_SIZE);
-
-    let historicCount = 0;
-    for (const card of round.cards) {
-      if (card.seed.version === 'v7') {
-        historicCount++;
-        const motifId = card.motifIds[0];
-        assert.ok(historicSet.has(motifId));
-        shownCounts.set(motifId as HistoricMotifId, (shownCounts.get(motifId as HistoricMotifId) ?? 0) + 1);
-      }
-    }
-    assert.ok(historicCount === 1 || historicCount === 2);
-    session = {
-      ...session,
-      rounds: [...session.rounds, { ...round, status: 'confirmed', selected: [] }],
-    };
-  }
-
-  const counts = Array.from(shownCounts.values());
-  assert.ok(Math.min(...counts) >= 2);
-  assert.ok(Math.max(...counts) - Math.min(...counts) <= 1);
-});
-
-test('drawReviewRound prioritizes an unseen historic motif regardless of prior votes', async () => {
-  const controller = new AbortController();
-  const missingMotif: HistoricMotifId = 'bar-knot';
-  const otherMotifs = HISTORIC_MOTIF_IDS.filter((id) => id !== missingMotif);
-
-  // Build two synthetic prior rounds showing the other 5 historic motifs twice each, leaving `bar-knot` at 0.
-  const makePriorRound = (roundIdx: number, selectedIndices: readonly number[]): ReviewRound => {
-    const cards = Array.from({ length: REVIEW_ROUND_SIZE }, (_, i) => {
-      const motif = i < otherMotifs.length ? [otherMotifs[i]] : [];
-      return makeSyntheticCard(roundIdx * 20 + i, {
-        seed: { version: 'v6', value: `v6:prior-rot-${roundIdx}-${i}` },
-        compositionId: `prior-comp-${roundIdx}-${i}`,
-        motifIds: motif,
-      });
-    });
-    return {
-      id: `prior-round-${roundIdx}`,
-      cards,
-      selected: selectedIndices.map((idx) => cards[idx].seed.value),
-      status: 'confirmed',
-    };
-  };
-
-  const sessionNoVotes: ReviewSession = {
-    ...createEmptyReviewSession(),
-    rounds: [makePriorRound(0, []), makePriorRound(1, [])],
-  };
-  const sessionAllVotes: ReviewSession = {
-    ...createEmptyReviewSession(),
-    rounds: [
-      makePriorRound(0, [0, 1, 2, 3, 4, 5, 6, 7, 8]),
-      makePriorRound(1, [0, 1, 2, 3, 4, 5, 6, 7, 8]),
-    ],
-  };
-
-  // First random() call (< 0.5) requests 1 historic card; rest drives deterministic shuffle.
-  const makeRollOneRandom = () => {
-    let first = true;
-    const rng = makeDeterministicRandom(77);
-    return () => {
-      if (first) {
-        first = false;
-        return 0.1;
-      }
-      return rng();
-    };
-  };
-
-  const roundA = await drawReviewRound(sessionNoVotes, controller.signal, {
-    createSeed: makeDeterministicV6SeedFactory('vote-indep-v6'),
-    createHistoricSeed: makeDeterministicV7SeedFactory('vote-indep-v7'),
-    random: makeRollOneRandom(),
-  });
-  const roundB = await drawReviewRound(sessionAllVotes, controller.signal, {
-    createSeed: makeDeterministicV6SeedFactory('vote-indep-v6'),
-    createHistoricSeed: makeDeterministicV7SeedFactory('vote-indep-v7'),
-    random: makeRollOneRandom(),
-  });
-
-  // Rotation depends strictly on shown counts, never on user votes.
-  assert.deepEqual(
-    roundA.cards.map((c) => c.seed.value),
-    roundB.cards.map((c) => c.seed.value),
-  );
-  assert.deepEqual(
-    roundA.cards.map((c) => c.svgHash),
-    roundB.cards.map((c) => c.svgHash),
-  );
-
-  const historicCards = roundA.cards.filter((c) => c.seed.version === 'v7');
-  assert.equal(historicCards.length, 1);
-  assert.deepEqual(historicCards[0].motifIds, [missingMotif]);
-});
-
-test('drawReviewRound falls back gracefully to normal v6 cards when historic candidates run short', async () => {
-  const controller = new AbortController();
-  const session = createEmptyReviewSession();
-
-  // Mock generateV7 to always return a 0-symbol geometric flag (ineligible for historic single-motif slot).
-  const unavailableHistoric: typeof generateHistoricFlag = async (_seed, size) => ({
-    flag: {
-      size,
-      layers: [{ kind: 'rect', box: { x: 0, y: 0, width: size.width, height: size.height }, fill: '#112233' }],
-    },
-    compositionFamily: 'divided',
-    compositionId: 'divided-empty-mock',
-    motifIds: [],
-    motifFamily: null,
-    visualSignature: {
-      fieldSamples: Array.from({ length: 24 * 16 }, () => '#112233'),
-      motifs: [],
-    },
-  });
-
-  const round = await drawReviewRound(session, controller.signal, {
-    createSeed: makeDeterministicV6SeedFactory('fallback-v6'),
-    createHistoricSeed: makeDeterministicV7SeedFactory('fallback-v7'),
-    generateV7: unavailableHistoric,
-    maxHistoricCandidates: 6,
-    random: makeDeterministicRandom(13),
-  });
-
-  assert.equal(round.cards.length, REVIEW_ROUND_SIZE);
-  assert.ok(round.cards.every((card) => card.seed.version === 'v6'));
-  assert.equal((await verifyDraftRound(round, controller.signal)).ok, true);
-});
-
-test('mixed v4/v5/v6/v7/v8 session restores v8 draft with identical SVG & selection, confirms Keep none, and upgrades generatorRevision', async () => {
+test('v1 session restores draft with identical SVG & selection and confirms Keep none', async () => {
   const controller = new AbortController();
   const mock = createMockIndexedDB();
-  const dbName = 'test-mixed-v8-review-db';
+  const dbName = 'test-v1-review-db';
   const storeA = createReviewStore({ indexedDB: mock.indexedDB, dbName });
   const storeB = createReviewStore({ indexedDB: mock.indexedDB, dbName });
 
-  // Seed legacy v4, v5, v6, and v7 rounds into the store, simulating a session upgraded across editions.
-  let v4Idx = 0;
-  const v4Round = await drawReviewRound(createEmptyReviewSession(), controller.signal, {
-    createSeed: () => ({ version: 'v4', value: `v4:mixed-${v4Idx++}` }),
+  const r1 = await drawReviewRound(createEmptyReviewSession(), controller.signal, {
     random: makeDeterministicRandom(101),
   });
-  const v4Confirmed: ReviewRound = {
-    ...v4Round,
+  const r1Confirmed: ReviewRound = {
+    ...r1,
     status: 'confirmed',
-    selected: [v4Round.cards[0].seed.value, v4Round.cards[1].seed.value],
+    selected: [r1.cards[0].seed.value, r1.cards[1].seed.value],
   };
 
-  let session: ReviewSession = {
+  const session: ReviewSession = {
     ...createEmptyReviewSession(),
-    generatorRevision: 'v4-1',
-    rounds: [v4Confirmed],
+    rounds: [r1Confirmed],
   };
 
-  let v5Idx = 0;
-  const v5Round = await drawReviewRound(session, controller.signal, {
-    createSeed: () => ({ version: 'v5', value: `v5:mixed-${v5Idx++}` }),
-    random: makeDeterministicRandom(102),
-  });
-  const v5Confirmed: ReviewRound = {
-    ...v5Round,
-    status: 'confirmed',
-    selected: [v5Round.cards[2].seed.value],
-  };
-  session = { ...session, generatorRevision: 'v5-1', rounds: [...session.rounds, v5Confirmed] };
+  await storeA.saveReviewRound(r1Confirmed);
 
-  let v6Idx = 0;
-  const v6Round = await drawReviewRound(session, controller.signal, {
-    createSeed: () => ({ version: 'v6', value: `v6:mixed-${v6Idx++}` }),
-    random: makeDeterministicRandom(103),
-  });
-  const v6Confirmed: ReviewRound = {
-    ...v6Round,
-    status: 'confirmed',
-    selected: [], // Keep none
-  };
-  session = { ...session, generatorRevision: 'v6-1', rounds: [...session.rounds, v6Confirmed] };
-
-  const v7Round = await drawReviewRound(session, controller.signal, {
-    createSeed: makeDeterministicV6SeedFactory('mixed-v7-base'),
-    createHistoricSeed: makeDeterministicV7SeedFactory('mixed-v7-hist'),
-    random: makeDeterministicRandom(104),
-  });
-  const historicCard = v7Round.cards.find((card) => card.seed.version === 'v7');
-  assert.ok(historicCard, 'Expected historic v7 card in legacy v7 round');
-  const v7Confirmed: ReviewRound = {
-    ...v7Round,
-    status: 'confirmed',
-    selected: [historicCard.seed.value],
-  };
-  session = { ...session, generatorRevision: 'v7-1', rounds: [...session.rounds, v7Confirmed] };
-
-  // Persist the prior v4, v5, v6, v7 rounds into IndexedDB.
-  await storeA.saveReviewRound(v4Confirmed);
-  await storeA.saveReviewRound(v5Confirmed);
-  await storeA.saveReviewRound(v6Confirmed);
-  await storeA.saveReviewRound(v7Confirmed);
-
-  // Draw a new default v8 round and save as open draft with a v8 card selected.
-  const v8DraftBase = await drawReviewRound(session, controller.signal, {
+  // Draw a new v1 round and save as open draft with a card selected.
+  const draftBase = await drawReviewRound(session, controller.signal, {
     random: makeDeterministicRandom(105),
   });
-  assert.ok(v8DraftBase.cards.every((card) => card.seed.version === 'v8'));
-  const targetV8Card = v8DraftBase.cards[0];
+  assert.ok(draftBase.cards.every((card) => card.seed.version === 'v1'));
+  const targetCard = draftBase.cards[0];
 
-  const v8DraftWithSelection: ReviewRound = {
-    ...v8DraftBase,
+  const draftWithSelection: ReviewRound = {
+    ...draftBase,
     status: 'draft',
-    selected: [targetV8Card.seed.value],
+    selected: [targetCard.seed.value],
   };
-  await storeA.saveReviewRound(v8DraftWithSelection);
+  await storeA.saveReviewRound(draftWithSelection);
 
   // Restore from a fresh store instance (simulating page reload / new tab).
   const restoredSession = await storeB.loadReviewSession();
   assert.equal(restoredSession.generatorRevision, REVIEW_GENERATOR_REVISION);
-  assert.equal(restoredSession.rounds.length, 5);
-  assert.equal(countApprovedFlags(restoredSession), 4); // 2 from v4 + 1 from v5 + 0 from v6 + 1 from v7; draft excluded
+  assert.equal(restoredSession.rounds.length, 2);
+  assert.equal(countApprovedFlags(restoredSession), 2); // draft excluded
 
-  const restoredDraft = restoredSession.rounds[4];
+  const restoredDraft = restoredSession.rounds[1];
   assert.equal(restoredDraft.status, 'draft');
-  assert.deepEqual(restoredDraft.selected, [targetV8Card.seed.value]);
+  assert.deepEqual(restoredDraft.selected, [targetCard.seed.value]);
 
   const verifiedDraft = await verifyDraftRound(restoredDraft, controller.signal);
   assert.equal(verifiedDraft.ok, true);
-  const directDesign = await generateModernFlag(targetV8Card.seed, CANONICAL_SIZE);
+  const directDesign = await generateFlag(targetCard.seed, CANONICAL_SIZE);
   const directSvg = renderFlagSvg(directDesign.flag, flagSymbols);
   assert.equal(verifiedDraft.svgs[0], directSvg);
 
@@ -1168,14 +954,11 @@ test('mixed v4/v5/v6/v7/v8 session restores v8 draft with identical SVG & select
     selected: [],
   };
   const afterKeepNone = await storeB.saveReviewRound(confirmedKeepNone);
-  assert.equal(afterKeepNone.rounds[4].status, 'confirmed');
-  assert.deepEqual(afterKeepNone.rounds[4].selected, []);
-  assert.equal(countApprovedFlags(afterKeepNone), 4);
+  assert.equal(afterKeepNone.rounds[1].status, 'confirmed');
+  assert.deepEqual(afterKeepNone.rounds[1].selected, []);
+  assert.equal(countApprovedFlags(afterKeepNone), 2);
 
-  // Verify every earlier round (v4, v5, v6, v7) still replays cleanly and exported JSON passes strict validation.
-  for (let i = 0; i < 4; i++) {
-    assert.equal((await verifyDraftRound(afterKeepNone.rounds[i], controller.signal)).ok, true);
-  }
+  assert.equal((await verifyDraftRound(afterKeepNone.rounds[0], controller.signal)).ok, true);
 
   const exportedText = await exportReview(afterKeepNone).text();
   const validated = validateReviewSessionJson(JSON.parse(exportedText));
@@ -1183,4 +966,63 @@ test('mixed v4/v5/v6/v7/v8 session restores v8 draft with identical SVG & select
   if (validated.ok) {
     assert.deepEqual(validated.session, afterKeepNone);
   }
+});
+
+test('review store drops legacy pre-v1 IndexedDB rounds cleanly so Rate Flags resets to a working v1 session', async () => {
+  const controller = new AbortController();
+  const mock = createMockIndexedDB();
+  const dbName = 'test-legacy-migration-db';
+  const store = createReviewStore({ indexedDB: mock.indexedDB, dbName });
+
+  // Seed legacy pre-release v4 & v8 rounds directly into IndexedDB.
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const req = mock.indexedDB.open(dbName, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains('sessions')) {
+        req.result.createObjectStore('sessions');
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+
+  const legacySession = {
+    schema: 1,
+    generatorRevision: 'v8-1',
+    featureVersion: 1,
+    target: 100,
+    rounds: [
+      {
+        id: 'legacy-r1',
+        status: 'confirmed',
+        selected: ['v4:old-seed-1'],
+        cards: [makeSyntheticCard(0, { seed: { version: 'v4' as 'v1', value: 'v4:old-seed-1' } })],
+      },
+      {
+        id: 'legacy-r2',
+        status: 'draft',
+        selected: [],
+        cards: [makeSyntheticCard(1, { seed: { version: 'v8' as 'v1', value: 'v8:old-seed-2' } })],
+      },
+    ],
+  };
+
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction('sessions', 'readwrite');
+    tx.objectStore('sessions').put(legacySession, 'current');
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+
+  const migrated = await store.loadReviewSession();
+  assert.equal(migrated.generatorRevision, REVIEW_GENERATOR_REVISION);
+  assert.deepEqual(migrated.rounds, []);
+
+  // Drawing a fresh round after migration succeeds without throwing "generateFlag requires a v1 seed."
+  const freshRound = await drawReviewRound(migrated, controller.signal, {
+    random: makeDeterministicRandom(77),
+  });
+  assert.equal(freshRound.cards.length, REVIEW_ROUND_SIZE);
+  assert.ok(freshRound.cards.every((c) => c.seed.version === 'v1'));
 });

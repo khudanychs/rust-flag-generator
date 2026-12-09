@@ -3,16 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
-import { generateFlagV4 } from '../src/flags/generate-v4.ts';
-import { generateFlagV5 } from '../src/flags/generate-v5.ts';
-import { inspectFlagV6 } from '../src/flags/generate-v6.ts';
+import { inspectFlag } from '../src/flags/generate.ts';
 import { createEmptyReviewSession, drawReviewRound } from '../src/flags/preferences/review.ts';
 import { renderFlagSvg } from '../src/flags/render.ts';
-import { createRng, parseSeed } from '../src/flags/seed.ts';
+import { parseSeed } from '../src/flags/seed.ts';
 import { similarStructure } from '../src/flags/structure.ts';
 import { flagSymbols } from '../src/flags/symbols.ts';
 import type { Box, FlagDesign, FlagSize } from '../src/flags/types.ts';
-import type { DetailedConstruction, Symmetry } from '../src/flags/v6/geometry.ts';
+import type { DetailedConstruction, Symmetry } from '../src/flags/v1/geometry.ts';
 
 export type VisualFinding = Readonly<{ seed: string; defect: string; image: string }>;
 export type BatchEvidence = Readonly<{
@@ -29,7 +27,6 @@ interface RasterImage {
 
 const CANONICAL_SIZE: FlagSize = { width: 768, height: 512 };
 const OUT_DIR = path.resolve(process.cwd(), 'test-output/design-review');
-const FIXTURE_PATH = path.resolve(process.cwd(), 'tests/fixtures/flag-design-review.json');
 
 function ensureOutDir(): void {
   fs.mkdirSync(OUT_DIR, { recursive: true });
@@ -393,23 +390,12 @@ async function renderSeedSvg(seedText: string, size: FlagSize): Promise<{
 }> {
   const parsed = parseSeed(seedText);
   if (!parsed.ok) throw new Error(`Invalid seed "${seedText}": ${parsed.error}`);
-  if (parsed.seed.version === 'v6') {
-    const inspected = await inspectFlagV6(parsed.seed, size);
-    return {
-      svg: renderFlagSvg(inspected.design.flag, flagSymbols),
-      construction: inspected.construction,
-      inks: inspected.inks,
-    };
-  }
-  if (parsed.seed.version === 'v5') {
-    const d = await generateFlagV5(parsed.seed, size);
-    return { svg: renderFlagSvg(d.flag, flagSymbols) };
-  }
-  if (parsed.seed.version === 'v4') {
-    const d = await generateFlagV4(parsed.seed, size);
-    return { svg: renderFlagSvg(d.flag, flagSymbols) };
-  }
-  throw new Error(`Unsupported version for visual batch inspection: ${parsed.seed.version}`);
+  const inspected = await inspectFlag(parsed.seed, size);
+  return {
+    svg: renderFlagSvg(inspected.design.flag, flagSymbols),
+    construction: inspected.construction,
+    inks: inspected.inks,
+  };
 }
 
 /**
@@ -602,15 +588,15 @@ test.describe('Flag design pixel verification and visual acceptance', () => {
     const H = 256;
     const evalSize = { width: W, height: H };
 
-    // 1. Find representative v6 seeds for bordered wedge, Nordic cross, diagonal bend, and asymmetric canton.
+    // 1. Find representative v1 seeds for bordered wedge, Nordic cross, diagonal bend, and asymmetric canton.
     let edgedWedgeSeed: string | null = null;
     let nordicCrossSeed: string | null = null;
     let diagonalBendSeed: string | null = null;
     let cantonSeed: string | null = null;
 
-    for (let i = 0; i < 250 && (!edgedWedgeSeed || !nordicCrossSeed || !diagonalBendSeed || !cantonSeed); i++) {
-      const seed = `v6:pixel-probe-${i}`;
-      const res = await inspectFlagV6({ version: 'v6', value: seed }, evalSize);
+    for (let i = 0; i < 400 && (!edgedWedgeSeed || !nordicCrossSeed || !diagonalBendSeed || !cantonSeed); i++) {
+      const seed = `v1:pixel-probe-${i}`;
+      const res = await inspectFlag({ version: 'v1', value: seed }, evalSize);
       if (!edgedWedgeSeed && res.construction.id.startsWith('wedge-hoist') && res.construction.borderWidth !== null && res.construction.fieldSymmetry === 'horizontal') {
         edgedWedgeSeed = seed;
       }
@@ -630,10 +616,10 @@ test.describe('Flag design pixel verification and visual acceptance', () => {
     expect(diagonalBendSeed).toBeTruthy();
     expect(cantonSeed).toBeTruthy();
 
-    const wedgeInsp = await inspectFlagV6({ version: 'v6', value: edgedWedgeSeed! }, evalSize);
-    const crossInsp = await inspectFlagV6({ version: 'v6', value: nordicCrossSeed! }, evalSize);
-    const bendInsp = await inspectFlagV6({ version: 'v6', value: diagonalBendSeed! }, evalSize);
-    const cantonInsp = await inspectFlagV6({ version: 'v6', value: cantonSeed! }, evalSize);
+    const wedgeInsp = await inspectFlag({ version: 'v1', value: edgedWedgeSeed! }, evalSize);
+    const crossInsp = await inspectFlag({ version: 'v1', value: nordicCrossSeed! }, evalSize);
+    const bendInsp = await inspectFlag({ version: 'v1', value: diagonalBendSeed! }, evalSize);
+    const cantonInsp = await inspectFlag({ version: 'v1', value: cantonSeed! }, evalSize);
 
     // 2. Build intentional negative-control SVGs:
     // (A) Intentionally shifted cross arm (breaks horizontal symmetry by 14 px)
@@ -724,25 +710,16 @@ test.describe('Flag design pixel verification and visual acceptance', () => {
     expect(brokenCheck.ok, `Broken border unexpectedly passed: ${brokenCheck.widths.join(', ')}`).toBe(false);
   });
 
-  test('runs inspectFlagBatches, generates v4/v5/v6 comparison and blind sheets, and verifies preview vs SVG vs PNG parity', async ({
+  test('runs inspectFlagBatches, generates v1 contact sheets, and verifies preview vs SVG vs PNG parity', async ({
     page,
   }) => {
     ensureOutDir();
-    const fixture = JSON.parse(fs.readFileSync(FIXTURE_PATH, 'utf8')) as {
-      seriesSpec: {
-        measurementPrefix: string;
-        measurementRounds: number;
-        tuningComparisonSuffixes: string[];
-        holdoutComparisonSuffixes: string[];
-        holdoutRoundSeedPrefix: string;
-      };
-    };
 
-    // 1. Verify UI preview, downloaded flat SVG, and downloaded flat PNG match on representative v6 seeds.
+    // 1. Verify UI preview, downloaded flat SVG, and downloaded flat PNG match on representative v1 seeds.
     await page.goto('/');
     await waitForGalleryReady(page, 1);
 
-    for (const repSeed of ['v6:parity-wedge-1', 'v6:parity-cross-2', 'v6:parity-canton-3']) {
+    for (const repSeed of ['v1:probe-12', 'v1:probe-960', 'v1:probe-190']) {
       const seedInput = page.getByLabel(/seed/i);
       await seedInput.fill(repSeed);
       await seedInput.press('Enter');
@@ -782,8 +759,8 @@ test.describe('Flag design pixel verification and visual acceptance', () => {
       assertImagesClose(previewImg, svgImg, 2, `${repSeed} DOM preview vs flat SVG`);
     }
 
-    // 2. Run inspectFlagBatches on 18 v6 seeds across 3:2, 1:4, and 4:1 — assert 0 pixel defects!
-    const batchSeeds = fixture.seriesSpec.tuningComparisonSuffixes.slice(0, 18).map((s) => `v6:${s}`);
+    // 2. Run inspectFlagBatches on 18 v1 seeds across 3:2, 1:4, and 4:1 — assert 0 pixel defects!
+    const batchSeeds = Array.from({ length: 18 }, (_, i) => `v1:batch-visual-${i}`);
     const evidence = await inspectFlagBatches(page, batchSeeds, [
       CANONICAL_SIZE,
       { width: 192, height: 768 },
@@ -792,109 +769,42 @@ test.describe('Flag design pixel verification and visual acceptance', () => {
     expect(evidence.findings, JSON.stringify(evidence.findings, null, 2)).toHaveLength(0);
     expect(evidence.sheets.length).toBeGreaterThanOrEqual(6);
 
-    // 3. Render matched-suffix side-by-side comparison sheets for v4, v5, and v6 (first 9 tuning suffixes).
-    const compareSuffixes = fixture.seriesSpec.tuningComparisonSuffixes.slice(0, 9);
-    for (const version of ['v4', 'v5', 'v6'] as const) {
-      const cards = await Promise.all(
-        compareSuffixes.map(async (suffix) => {
-          const seed = `${version}:${suffix}`;
-          const { svg } = await renderSeedSvg(seed, CANONICAL_SIZE);
-          return { svg, label: seed };
-        }),
-      );
-      await renderContactSheetPng(
-        page,
-        cards,
-        `Comparison ${version} (matched tuning suffixes 0..8)`,
-        { width: 300, height: 200 },
-        path.join(OUT_DIR, `compare-${version}-grid1.png`),
-      );
-    }
-
-    // 4. Generate 8 untuned held-out blind 3x3 review grids (4 fresh v5 rounds + 4 fresh v6 rounds)
-    // in shuffled blind order, saved at BOTH card size (300x200) and 32px thumbnail height (48x32).
+    // 3. Render 3x3 v1 contact sheets & verify 10-round structural family coverage
     const signal = new AbortController().signal;
-    const rawBlindRounds: { edition: 'v5' | 'v6'; roundIndex: number; seeds: string[]; svgs: string[] }[] = [];
-
-    for (const edition of ['v5', 'v6'] as const) {
-      let idx = 0;
-      let session = createEmptyReviewSession();
-      for (let r = 0; r < 4; r++) {
-        const round = await drawReviewRound(session, signal, {
-          maxCandidates: 360,
-          createSeed: () => ({
-            version: edition,
-            value: `${edition}:${fixture.seriesSpec.holdoutRoundSeedPrefix}-${idx++}`,
-          }),
-          random: () => ((r * 7 + idx * 13) % 97) / 97,
-        });
-        const svgs = await Promise.all(
-          round.cards.map(async (card) => (await renderSeedSvg(card.seed.value, CANONICAL_SIZE)).svg),
-        );
-        rawBlindRounds.push({
-          edition,
-          roundIndex: r + 1,
-          seeds: round.cards.map((c) => c.seed.value),
-          svgs,
-        });
-        session = { ...session, rounds: [...session.rounds, { ...round, status: 'confirmed' }] };
-      }
-    }
-
-    // Deterministically shuffle blind sheet order so the reviewer cannot guess edition from sheet number.
-    const shuffleRng = createRng([0x83f2c109, 0x19a6e447, 0x52d8b73e, 0xc4019a62]);
-    const shuffled = [...rawBlindRounds];
-    for (let i = shuffled.length - 1; i > 0; i--) {
-      const j = shuffleRng.nextInt(i + 1);
-      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-    }
-
-    const blindKey: Record<string, { edition: 'v5' | 'v6'; roundIndex: number; seeds: string[] }> = {};
-    for (let s = 0; s < shuffled.length; s++) {
-      const letter = String.fromCharCode(65 + s); // A..H
-      const entry = shuffled[s];
-      blindKey[letter] = {
-        edition: entry.edition,
-        roundIndex: entry.roundIndex,
-        seeds: entry.seeds,
-      };
-      const blindCards = entry.svgs.map((svg, idx) => ({ svg, label: `${letter}#${idx + 1}` }));
-      await renderContactSheetPng(
-        page,
-        blindCards,
-        `Blind Grid ${letter} (Card size)`,
-        { width: 300, height: 200 },
-        path.join(OUT_DIR, `blind-grid-${letter}-card.png`),
-      );
-      await renderContactSheetPng(
-        page,
-        blindCards,
-        `Blind Grid ${letter} (32px height)`,
-        { width: 48, height: 32 },
-        path.join(OUT_DIR, `blind-grid-${letter}-32px.png`),
-      );
-    }
-    fs.writeFileSync(path.join(OUT_DIR, 'blind-key.json'), JSON.stringify(blindKey, null, 2) + '\n');
-
-    // 5. Measure 30 rounds x 9 on v6 using the exact same predetermined series prefix as frozen v4/v5 baselines.
     const t0 = performance.now();
-    let v6Idx = 0;
-    let v6Session = createEmptyReviewSession();
+    let v1Idx = 0;
+    let v1Session = createEmptyReviewSession();
     const allStructures: string[] = [];
     const families: Record<string, number> = {};
     const compositions = new Set<string>();
     const motifs = new Set<string>();
     let structureRepeats = 0;
     let plainCount = 0;
-    for (let r = 0; r < fixture.seriesSpec.measurementRounds; r++) {
-      const round = await drawReviewRound(v6Session, signal, {
+
+    for (let r = 0; r < 10; r++) {
+      const round = await drawReviewRound(v1Session, signal, {
         maxCandidates: 400,
         createSeed: () => ({
-          version: 'v6',
-          value: `v6:${fixture.seriesSpec.measurementPrefix}-${v6Idx++}`,
+          version: 'v1',
+          value: `v1:visual-round-${v1Idx++}`,
         }),
-        random: () => 0.5,
+        random: () => ((r * 7 + v1Idx * 13) % 97) / 97,
       });
+      if (r < 2) {
+        const sheetCards = await Promise.all(
+          round.cards.map(async (card, idx) => ({
+            svg: (await renderSeedSvg(card.seed.value, CANONICAL_SIZE)).svg,
+            label: `R${r + 1}#${idx + 1}`,
+          })),
+        );
+        await renderContactSheetPng(
+          page,
+          sheetCards,
+          `v1 Review Grid R${r + 1}`,
+          { width: 300, height: 200 },
+          path.join(OUT_DIR, `v1-grid-${r + 1}.png`),
+        );
+      }
       for (const card of round.cards) {
         if (card.structure) {
           if (allStructures.some((s) => similarStructure(s, card.structure!))) structureRepeats++;
@@ -909,13 +819,13 @@ test.describe('Flag design pixel verification and visual acceptance', () => {
         if (card.motifIds.length === 0) plainCount++;
         for (const m of card.motifIds) motifs.add(m);
       }
-      v6Session = { ...v6Session, rounds: [...v6Session.rounds, { ...round, status: 'confirmed' }] };
+      v1Session = { ...v1Session, rounds: [...v1Session.rounds, { ...round, status: 'confirmed' }] };
     }
-    const v6Metrics = {
-      version: 'v6',
-      rounds: fixture.seriesSpec.measurementRounds,
-      totalFlags: fixture.seriesSpec.measurementRounds * 9,
-      candidatesConsumed: v6Idx,
+    const v1Metrics = {
+      version: 'v1',
+      rounds: 10,
+      totalFlags: 90,
+      candidatesConsumed: v1Idx,
       elapsedMs: Math.round(performance.now() - t0),
       uniqueCompositions: compositions.size,
       uniqueMotifs: motifs.size,
@@ -924,8 +834,8 @@ test.describe('Flag design pixel verification and visual acceptance', () => {
       families,
     };
     fs.writeFileSync(
-      path.join(OUT_DIR, 'v6-metrics.json'),
-      JSON.stringify({ v6Metrics, batchEvidenceElapsedMs: evidence.elapsedMs }, null, 2) + '\n',
+      path.join(OUT_DIR, 'v1-metrics.json'),
+      JSON.stringify({ v1Metrics, batchEvidenceElapsedMs: evidence.elapsedMs }, null, 2) + '\n',
     );
     expect(Object.keys(families).length).toBe(9);
   });

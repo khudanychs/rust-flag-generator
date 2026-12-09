@@ -30,9 +30,7 @@ import {
 
 export type FlagReviewProps = Readonly<{
   onBack?: () => void;
-  onProfileChange: (result: PreferenceResult | null) => void;
-  rankingEnabled: boolean;
-  onToggleRanking: () => void;
+  onProfileChange?: (result: PreferenceResult | null) => void;
 }>;
 
 const FEATURE_LABELS: Readonly<Record<string, string>> = {
@@ -126,7 +124,7 @@ function orderSelectedSeeds(
  * results with recommendation toggling and JSON export.
  */
 export function FlagReview(props: FlagReviewProps): JSX.Element {
-  const { onBack, onProfileChange, rankingEnabled, onToggleRanking } = props;
+  const { onBack, onProfileChange } = props;
 
   const [session, setSession] = useState<ReviewSession | null>(null);
   const [draftRound, setDraftRound] = useState<ReviewRound | null>(null);
@@ -177,7 +175,7 @@ export function FlagReview(props: FlagReviewProps): JSX.Element {
   const updateProfile = useCallback((savedSession: ReviewSession) => {
     const result = fitReviewProgress(savedSession);
     setPreferenceResult(result);
-    onProfileChange(result);
+    onProfileChange?.(result);
   }, [onProfileChange]);
 
   const runLoadOrDrawRound = useCallback(
@@ -663,18 +661,6 @@ export function FlagReview(props: FlagReviewProps): JSX.Element {
           )}
 
           <div className="flag-review-results-controls">
-            <button
-              type="button"
-              className="pref-mode-toggle"
-              aria-pressed={rankingEnabled}
-              disabled={!preferenceResult.profile}
-              onClick={onToggleRanking}
-            >
-              {rankingEnabled
-                ? "Recommended Generate: On"
-                : "Recommended Generate: Off"}
-            </button>
-
             <div className="flag-review-results-actions">
               {!draftRound && !isLoadingRound && (
                 <button

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { Seed } from "../flags/seed.ts";
-import type { FlagSize, LegacyLayout } from "../flags/types.ts";
+import type { FlagSize } from "../flags/types.ts";
 import type {
   WorkerRequest,
   WorkerResponse,
@@ -10,26 +10,12 @@ import type { FilterType, FlagEffects } from "./raster.ts";
 const textEncoder = new TextEncoder();
 
 function canonicalSeedKey(seed: Seed): string {
-  switch (seed.version) {
-    case "v1":
-      return `v1:${seed.value}`;
-    case "v2":
-      return `v2:${seed.value}`;
-    case "v3":
-    case "v4":
-    case "v5":
-    case "v6":
-    case "v7":
-    case "v8": {
-      const prefix = `${seed.version}:`;
-      return seed.value.startsWith(prefix) ? seed.value : `${prefix}${seed.value}`;
-    }
-  }
+  return seed.value.startsWith("v1:") ? seed.value : `v1:${seed.value}`;
 }
 
 /**
  * Deterministically derives an unsigned 32-bit integer for procedural fabric
- * shading from a seed's version (`v1`–`v8`) and canonical seed value.
+ * shading from a seed's canonical value.
  */
 export function deriveFabricSeed(seed: Seed): number {
   const bytes = textEncoder.encode(canonicalSeedKey(seed));
@@ -47,16 +33,14 @@ export function deriveFabricSeed(seed: Seed): number {
   return hash >>> 0;
 }
 
-type RequestPayload =
-  | { action: "describe"; seed: number }
-  | {
-      action: "effects";
-      size: FlagSize;
-      pixels: ArrayBuffer;
-      fabric: boolean;
-      filter: FilterType;
-      fabricSeed?: number;
-    };
+type RequestPayload = {
+  action: "effects";
+  size: FlagSize;
+  pixels: ArrayBuffer;
+  fabric: boolean;
+  filter: FilterType;
+  fabricSeed?: number;
+};
 
 type PendingRequest = {
   resolve: (response: WorkerResponse) => void;
@@ -71,20 +55,17 @@ export type ApplyFlagEffects = (
 ) => Promise<Uint8ClampedArray>;
 
 export type FlagWorkerApi = Readonly<{
-  describeLegacy: (seed: number) => Promise<LegacyLayout>;
   applyEffects: ApplyFlagEffects;
 }>;
 
 /**
- * Lazily spawns and manages the Rust/WASM flag worker, caching `v1` legacy
- * layouts, transferring owned pixel buffers, and rejecting pending requests on
- * error or unmount.
+ * Lazily spawns and manages the Rust/WASM flag worker, transferring owned
+ * pixel buffers and rejecting pending requests on error or unmount.
  */
 export function useFlagWorker(): FlagWorkerApi {
   const workerRef = useRef<Worker | null>(null);
   const pendingRef = useRef<Map<number, PendingRequest>>(new Map());
   const nextReqIdRef = useRef(1);
-  const v1LayoutCacheRef = useRef<Map<number, LegacyLayout>>(new Map());
 
   const rejectAllPending = useCallback((reason: Error) => {
     for (const entry of pendingRef.current.values()) {
@@ -142,20 +123,17 @@ export function useFlagWorker(): FlagWorkerApi {
     ): Promise<WorkerResponse> => {
       const worker = getOrCreateWorker();
       const id = nextReqIdRef.current++;
-      const request: WorkerRequest =
-        payload.action === "describe"
-          ? { id, action: "describe", seed: payload.seed }
-          : {
-              id,
-              action: "effects",
-              size: payload.size,
-              pixels: payload.pixels,
-              fabric: payload.fabric,
-              filter: payload.filter,
-              ...(payload.fabricSeed !== undefined
-                ? { fabricSeed: payload.fabricSeed }
-                : {}),
-            };
+      const request: WorkerRequest = {
+        id,
+        action: "effects",
+        size: payload.size,
+        pixels: payload.pixels,
+        fabric: payload.fabric,
+        filter: payload.filter,
+        ...(payload.fabricSeed !== undefined
+          ? { fabricSeed: payload.fabricSeed }
+          : {}),
+      };
 
       return new Promise<WorkerResponse>((resolve, reject) => {
         pendingRef.current.set(id, { resolve, reject });
@@ -168,27 +146,6 @@ export function useFlagWorker(): FlagWorkerApi {
       });
     },
     [getOrCreateWorker],
-  );
-
-  const describeLegacy = useCallback(
-    async (seedNum: number): Promise<LegacyLayout> => {
-      const cached = v1LayoutCacheRef.current.get(seedNum);
-      if (cached) {
-        return cached;
-      }
-      const response = await sendWorkerRequest({
-        action: "describe",
-        seed: seedNum,
-      });
-      if (response.action !== "describe") {
-        throw new Error(
-          `Unexpected worker response action: ${response.action}`,
-        );
-      }
-      v1LayoutCacheRef.current.set(seedNum, response.layout);
-      return response.layout;
-    },
-    [sendWorkerRequest],
   );
 
   const applyEffects = useCallback<ApplyFlagEffects>(
@@ -234,9 +191,8 @@ export function useFlagWorker(): FlagWorkerApi {
 
   return useMemo(
     () => ({
-      describeLegacy,
       applyEffects,
     }),
-    [describeLegacy, applyEffects],
+    [applyEffects],
   );
 }

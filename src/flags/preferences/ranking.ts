@@ -1,8 +1,8 @@
-import { contrastRatio } from '../compositions/colors.ts';
-import type { V4Design } from '../generate-v4.ts';
+import { contrastRatio } from '../v1/contrast.ts';
+import type { GeneratedFlag } from '../generate.ts';
 import { motifCatalog } from '../symbols.ts';
 import type { SymbolFamily } from '../types.ts';
-import { hexToOklab } from '../v4/palette.ts';
+import { hexToOklab } from '../v1/palette.ts';
 import type { ReviewRound, ReviewSession } from './review.ts';
 
 export const PREFERENCE_FEATURE_VERSION = 1 as const;
@@ -103,10 +103,10 @@ function normalizeZero(value: number): number {
 }
 
 /**
- * Extracts a fixed 35-dimensional feature vector in [0, 1] from a V4Design.
+ * Extracts a fixed 35-dimensional feature vector in [0, 1] from a GeneratedFlag.
  * Excludes metadata such as seed, card order, and round ID.
  */
-export function extractPreferenceFeatures(design: V4Design): PreferenceFeatures {
+export function extractPreferenceFeatures(design: GeneratedFlag): PreferenceFeatures {
   const features: Record<string, number> = {};
   for (const key of PREFERENCE_FEATURE_KEYS) {
     features[key] = 0;

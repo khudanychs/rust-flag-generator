@@ -8,9 +8,10 @@ interface DecodedImage {
   data: Uint8Array;
 }
 
-const REPRO_SEED = "v3:53ceb200cb61c1aef8995be9710c7771";
-const EXPECTED_GREEN_RGBA = [20, 83, 45, 255] as const;
-const EXPECTED_WHITE_RGBA = [255, 255, 255, 255] as const;
+const REPRO_SEED = "v1:probe-960";
+const EXPECTED_FIELD_RGBA = [18, 53, 111, 255] as const;
+const EXPECTED_WEDGE_RGBA = [233, 184, 68, 255] as const;
+const EXPECTED_MOTIF_RGBA = [247, 247, 243, 255] as const;
 
 function galleryCards(page: Page): Locator {
   return page.locator('[data-testid="flag-card"], .flag-card, .gallery-card, article');
@@ -263,21 +264,21 @@ function countNonOpaquePixels(img: DecodedImage, borderInset = 0): number {
 function assertWedgeAndMotifPreserved(img: DecodedImage, label: string): void {
   const sx = img.width / 768;
   const sy = img.height / 512;
-  // White hoist wedge outside the lotus box (x=240 > 42.9+139.99, y=256 inside apex x=322.56).
+  // Gold hoist wedge on the left (apex x=310.67, y=256).
   assertRgbaNear(
     img,
-    Math.round(240 * sx),
+    Math.round(120 * sx),
     Math.round(256 * sy),
-    EXPECTED_WHITE_RGBA,
-    `${label} white wedge`,
+    EXPECTED_WEDGE_RGBA,
+    `${label} gold wedge`,
   );
-  // Green lotus center petal inside the white wedge (center x=112.9, y=243.3).
+  // White lotus center petal inside the field (projected (44, 30) -> (539, 229)).
   assertRgbaNear(
     img,
-    Math.round(113 * sx),
-    Math.round(243 * sy),
-    EXPECTED_GREEN_RGBA,
-    `${label} green lotus motif`,
+    Math.round(539 * sx),
+    Math.round(229 * sy),
+    EXPECTED_MOTIF_RGBA,
+    `${label} white lotus motif`,
   );
 }
 
@@ -307,19 +308,19 @@ export async function verifySolidSvgField(page: Page): Promise<void> {
   expect(preview.blobText).toContain("<svg");
   expect((preview.blobText.match(/<rect\b/g) ?? []).length).toBe(1);
   expect(countNonOpaquePixels(preview.image)).toBe(0);
-  assertNeighborhoodRgba(preview.image, 800, 154, EXPECTED_GREEN_RGBA, "preview 925x617 upper seam");
-  assertNeighborhoodRgba(preview.image, 800, 462, EXPECTED_GREEN_RGBA, "preview 925x617 lower seam");
+  assertNeighborhoodRgba(preview.image, 867, 154, EXPECTED_FIELD_RGBA, "preview 925x617 upper seam");
+  assertNeighborhoodRgba(preview.image, 867, 462, EXPECTED_FIELD_RGBA, "preview 925x617 lower seam");
   assertWedgeAndMotifPreserved(preview.image, "preview 925x617");
 
   // (b) Downloaded flat SVG re-rendered at 925x617 (as-is and with rewritten root dimensions).
   const flatSvg = await downloadCardSvg(page, 0);
   expect((flatSvg.match(/<rect\b/g) ?? []).length).toBe(1);
-  expect(flatSvg).toContain('<rect x="0" y="0" width="768" height="512" fill="#14532d"/>');
+  expect(flatSvg).toContain('<rect x="0" y="0" width="768" height="512" fill="#12356f"/>');
 
   const svgAt925 = await rasterizeSvgInBrowser(page, flatSvg, 925, 617);
   expect(countNonOpaquePixels(svgAt925)).toBe(0);
-  assertNeighborhoodRgba(svgAt925, 800, 154, EXPECTED_GREEN_RGBA, "downloaded SVG 925x617 upper seam");
-  assertNeighborhoodRgba(svgAt925, 800, 462, EXPECTED_GREEN_RGBA, "downloaded SVG 925x617 lower seam");
+  assertNeighborhoodRgba(svgAt925, 867, 154, EXPECTED_FIELD_RGBA, "downloaded SVG 925x617 upper seam");
+  assertNeighborhoodRgba(svgAt925, 867, 462, EXPECTED_FIELD_RGBA, "downloaded SVG 925x617 lower seam");
   assertWedgeAndMotifPreserved(svgAt925, "downloaded SVG 925x617");
 
   const resizedSvg = flatSvg
@@ -327,8 +328,8 @@ export async function verifySolidSvgField(page: Page): Promise<void> {
     .replace(/height="512"/, 'height="617"');
   const resizedSvgImg = await rasterizeSvgInBrowser(page, resizedSvg, 925, 617);
   expect(countNonOpaquePixels(resizedSvgImg, 1)).toBe(0);
-  assertNeighborhoodRgba(resizedSvgImg, 800, 154, EXPECTED_GREEN_RGBA, "resized SVG 925x617 upper seam");
-  assertNeighborhoodRgba(resizedSvgImg, 800, 462, EXPECTED_GREEN_RGBA, "resized SVG 925x617 lower seam");
+  assertNeighborhoodRgba(resizedSvgImg, 867, 154, EXPECTED_FIELD_RGBA, "resized SVG 925x617 upper seam");
+  assertNeighborhoodRgba(resizedSvgImg, 867, 462, EXPECTED_FIELD_RGBA, "resized SVG 925x617 lower seam");
 
   // (c) PNG exported in upscaled presets (HD 720p 1280x853 hits fractional y=213.25 / 639.75,
   // and Full HD 1080p 1920x1280 checks exact 3:2 upscaling) plus original 768x512 as control.
@@ -336,35 +337,35 @@ export async function verifySolidSvgField(page: Page): Promise<void> {
   const hdPng = await decodePngInBrowser(page, hdPngBytes);
   expect({ width: hdPng.width, height: hdPng.height }).toEqual({ width: 1280, height: 853 });
   expect(countNonOpaquePixels(hdPng, 1)).toBe(0);
-  assertNeighborhoodRgba(hdPng, 1000, 213, EXPECTED_GREEN_RGBA, "HD 720p PNG upper seam");
-  assertNeighborhoodRgba(hdPng, 1000, 640, EXPECTED_GREEN_RGBA, "HD 720p PNG lower seam");
+  assertNeighborhoodRgba(hdPng, 1200, 213, EXPECTED_FIELD_RGBA, "HD 720p PNG upper seam");
+  assertNeighborhoodRgba(hdPng, 1200, 640, EXPECTED_FIELD_RGBA, "HD 720p PNG lower seam");
   assertWedgeAndMotifPreserved(hdPng, "HD 720p PNG");
 
   const fhdPngBytes = await downloadCardPng(page, 0, /^Full HD 1080p/i);
   const fhdPng = await decodePngInBrowser(page, fhdPngBytes);
   expect({ width: fhdPng.width, height: fhdPng.height }).toEqual({ width: 1920, height: 1280 });
   expect(countNonOpaquePixels(fhdPng)).toBe(0);
-  assertNeighborhoodRgba(fhdPng, 1600, 320, EXPECTED_GREEN_RGBA, "Full HD PNG upper seam");
-  assertNeighborhoodRgba(fhdPng, 1600, 960, EXPECTED_GREEN_RGBA, "Full HD PNG lower seam");
+  assertNeighborhoodRgba(fhdPng, 1800, 320, EXPECTED_FIELD_RGBA, "Full HD PNG upper seam");
+  assertNeighborhoodRgba(fhdPng, 1800, 960, EXPECTED_FIELD_RGBA, "Full HD PNG lower seam");
   assertWedgeAndMotifPreserved(fhdPng, "Full HD PNG");
 
   const origPngBytes = await downloadCardPng(page, 0, /^Original/i);
   const origPng = await decodePngInBrowser(page, origPngBytes);
   expect({ width: origPng.width, height: origPng.height }).toEqual({ width: 768, height: 512 });
   expect(countNonOpaquePixels(origPng)).toBe(0);
-  assertNeighborhoodRgba(origPng, 600, 128, EXPECTED_GREEN_RGBA, "Original PNG upper seam");
-  assertNeighborhoodRgba(origPng, 600, 384, EXPECTED_GREEN_RGBA, "Original PNG lower seam");
+  assertNeighborhoodRgba(origPng, 720, 128, EXPECTED_FIELD_RGBA, "Original PNG upper seam");
+  assertNeighborhoodRgba(origPng, 720, 384, EXPECTED_FIELD_RGBA, "Original PNG lower seam");
   assertWedgeAndMotifPreserved(origPng, "Original PNG");
 
-  // Separate fields of different colors remain distinct and unmerged (v3:1 tricolor).
-  await setSeed(page.getByLabel(/seed/i), "v3:1");
+  // Separate fields of different colors remain distinct and unmerged (v1:probe-649 tricolor).
+  await setSeed(page.getByLabel(/seed/i), "v1:probe-649");
   await waitForGalleryReady(page, 1);
   const tricolorSvg = await downloadCardSvg(page, 0);
   expect((tricolorSvg.match(/<rect\b/g) ?? []).length).toBe(3);
   const tricolorImg = await rasterizeSvgInBrowser(page, tricolorSvg, 925, 617);
-  assertRgbaNear(tricolorImg, 800, 70, [255, 255, 255, 255], "tricolor top band");
-  assertRgbaNear(tricolorImg, 800, 308, [0, 53, 128, 255], "tricolor middle band");
-  assertRgbaNear(tricolorImg, 800, 550, [255, 209, 0, 255], "tricolor bottom band");
+  assertRgbaNear(tricolorImg, 800, 70, [28, 84, 115, 255], "tricolor top band");
+  assertRgbaNear(tricolorImg, 800, 308, [228, 193, 58, 255], "tricolor middle band");
+  assertRgbaNear(tricolorImg, 800, 550, [17, 42, 86, 255], "tricolor bottom band");
 }
 
 test("eliminates anti-aliased seams between adjacent same-fill SVG rects on upscaled previews and exports", async ({

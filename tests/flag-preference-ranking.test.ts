@@ -1,12 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {
-  PREFERENCE_RANKING_STORAGE_KEY,
-  loadPreferenceRankingEnabled,
-  savePreferenceRankingEnabled,
-  selectRandomV4Seed,
-} from '../src/app/random-v4.ts';
-import { generateFlagV4, type V4Design } from '../src/flags/generate-v4.ts';
+import { selectRandomSeed } from '../src/flags/random.ts';
+import { generateFlag, type GeneratedFlag } from '../src/flags/generate.ts';
 import {
   PREFERENCE_FEATURE_KEYS,
   PREFERENCE_FEATURE_VERSION,
@@ -22,14 +17,14 @@ import type {
   ReviewRound,
   ReviewSession,
 } from '../src/flags/preferences/review.ts';
-import type { V4Seed } from '../src/flags/seed.ts';
+import type { Seed } from '../src/flags/seed.ts';
 import type { FlagSize, SymbolId } from '../src/flags/types.ts';
-import { createVisualSignature } from '../src/flags/v4/quality.ts';
+import { createVisualSignature } from '../src/flags/v1/quality.ts';
 
 const CANONICAL_SIZE: FlagSize = { width: 768, height: 512 };
 
-function makeV4Seed(id: string): V4Seed {
-  return { version: 'v4', value: `v4:${id}` };
+function makeV1Seed(id: string): Seed {
+  return { version: 'v1', value: `v1:${id}` };
 }
 
 function makeZeroFeatures(overrides: Record<string, number> = {}): PreferenceFeatures {
@@ -46,7 +41,7 @@ function makeCard(
   overrides: Partial<ReviewCard> = {},
 ): ReviewCard {
   return {
-    seed: makeV4Seed(seedId),
+    seed: makeV1Seed(seedId),
     svgHash: `hash-${seedId}`,
     compositionId: 'divided-horizontal',
     motifIds: [],
@@ -65,17 +60,17 @@ function makeSession(rounds: readonly ReviewRound[]): ReviewSession {
   };
 }
 
-function makeSyntheticV4Design(options: {
+function makeSyntheticDesign(options: {
   compositionFamily: string;
   compositionId: string;
   colors: readonly [string, string];
   symbolIds?: readonly SymbolId[];
   motifFill?: string;
-}): V4Design {
+}): GeneratedFlag {
   const { width, height } = CANONICAL_SIZE;
   const symbolIds = options.symbolIds ?? [];
   const motifFill = options.motifFill ?? '#ffffff';
-  const layers: V4Design['flag']['layers'][number][] = [
+  const layers: GeneratedFlag['flag']['layers'][number][] = [
     { kind: 'rect', box: { x: 0, y: 0, width, height }, fill: options.colors[0] },
     {
       kind: 'rect',
@@ -126,10 +121,10 @@ test('PREFERENCE_FEATURE_KEYS defines fixed 35-feature schema without metadata k
   }
 });
 
-test('extractPreferenceFeatures produces bounded [0, 1] features for real v4 designs and motif counts', async () => {
+test('extractPreferenceFeatures produces bounded [0, 1] features for real v1 designs and motif counts', async () => {
   const sampleSeeds = ['alpha-1', 'beta-2', 'gamma-3', 'delta-4', 'epsilon-5', 'zeta-6'];
   for (const id of sampleSeeds) {
-    const design = await generateFlagV4(makeV4Seed(id), CANONICAL_SIZE);
+    const design = await generateFlag(makeV1Seed(id), CANONICAL_SIZE);
     const f1 = extractPreferenceFeatures(design);
     const f2 = extractPreferenceFeatures(design);
 
@@ -154,19 +149,19 @@ test('extractPreferenceFeatures produces bounded [0, 1] features for real v4 des
     assert.equal(motifCountSum, 1);
   }
 
-  const noneDesign = makeSyntheticV4Design({
+  const noneDesign = makeSyntheticDesign({
     compositionFamily: 'divided',
     compositionId: 'divided-horizontal',
     colors: ['#0f172a', '#ffffff'],
     symbolIds: [],
   });
-  const singleDesign = makeSyntheticV4Design({
+  const singleDesign = makeSyntheticDesign({
     compositionFamily: 'cross',
     compositionId: 'cross-hub-motif',
     colors: ['#0f172a', '#ffffff'],
     symbolIds: ['star'],
   });
-  const repeatedDesign = makeSyntheticV4Design({
+  const repeatedDesign = makeSyntheticDesign({
     compositionFamily: 'canton',
     compositionId: 'canton-rhythm-motif',
     colors: ['#0f172a', '#ffffff'],
@@ -211,7 +206,7 @@ test('fitPreferences returns null profile when no comparable confirmed rounds ex
       id: 'draft-mixed',
       status: 'draft',
       cards: [makeCard('d1', fA), makeCard('d2', fB)],
-      selected: ['v4:d1'],
+      selected: ['v1:d1'],
     },
     {
       id: 'confirmed-none',
@@ -223,7 +218,7 @@ test('fitPreferences returns null profile when no comparable confirmed rounds ex
       id: 'confirmed-all',
       status: 'confirmed',
       cards: [makeCard('a1', fA), makeCard('a2', fB)],
-      selected: ['v4:a1', 'v4:a2'],
+      selected: ['v1:a1', 'v1:a2'],
     },
   ]);
 
@@ -259,13 +254,13 @@ test('fitPreferences gives every comparable round equal total weight regardless 
       id: 'round-1',
       status: 'confirmed',
       cards: round1Cards,
-      selected: ['v4:r1-pos'],
+      selected: ['v1:r1-pos'],
     },
     {
       id: 'round-2',
       status: 'confirmed',
       cards: round2Cards,
-      selected: ['v4:r2-pos-0', 'v4:r2-pos-1', 'v4:r2-pos-2', 'v4:r2-pos-3'],
+      selected: ['v1:r2-pos-0', 'v1:r2-pos-1', 'v1:r2-pos-2', 'v1:r2-pos-3'],
     },
   ]);
 
@@ -296,7 +291,7 @@ test('fitPreferences GroupKFold prevents leakage across rounds sharing seed.valu
         makeCard('shared-seed', high, { svgHash: 'hash-a1' }),
         makeCard('u1', low, { svgHash: 'hash-u1' }),
       ],
-      selected: ['v4:shared-seed'],
+      selected: ['v1:shared-seed'],
     },
     {
       id: 'r2',
@@ -305,7 +300,7 @@ test('fitPreferences GroupKFold prevents leakage across rounds sharing seed.valu
         makeCard('shared-seed', high, { svgHash: 'hash-a2' }),
         makeCard('u2', low, { svgHash: 'hash-u2' }),
       ],
-      selected: ['v4:shared-seed'],
+      selected: ['v1:shared-seed'],
     },
   ]);
 
@@ -323,7 +318,7 @@ test('fitPreferences GroupKFold prevents leakage across rounds sharing seed.valu
         makeCard('seed-a', high, { svgHash: 'identical-svg-hash' }),
         makeCard('u1', low, { svgHash: 'hash-u1' }),
       ],
-      selected: ['v4:seed-a'],
+      selected: ['v1:seed-a'],
     },
     {
       id: 'r2',
@@ -332,7 +327,7 @@ test('fitPreferences GroupKFold prevents leakage across rounds sharing seed.valu
         makeCard('seed-b', high, { svgHash: 'identical-svg-hash' }),
         makeCard('u2', low, { svgHash: 'hash-u2' }),
       ],
-      selected: ['v4:seed-b'],
+      selected: ['v1:seed-b'],
     },
   ]);
 
@@ -349,19 +344,19 @@ test('fitPreferences GroupKFold prevents leakage across rounds sharing seed.valu
       id: 'r0',
       status: 'confirmed',
       cards: [makeCard('dup', high, { svgHash: 'h0' }), makeCard('o0', low)],
-      selected: ['v4:dup'],
+      selected: ['v1:dup'],
     },
     {
       id: 'r1',
       status: 'confirmed',
       cards: [makeCard('dup', high, { svgHash: 'h1' }), makeCard('o1', low)],
-      selected: ['v4:dup'],
+      selected: ['v1:dup'],
     },
     {
       id: 'r2',
       status: 'confirmed',
       cards: [makeCard('ind-pos', low), makeCard('ind-neg', high)],
-      selected: ['v4:ind-pos'],
+      selected: ['v1:ind-pos'],
     },
   ]);
 
@@ -378,13 +373,13 @@ test('fitPreferences scores ties as 0.5 and achieves 1.0 on clean separable inde
       id: 't1',
       status: 'confirmed',
       cards: [makeCard('t1a', identical), makeCard('t1b', identical)],
-      selected: ['v4:t1a'],
+      selected: ['v1:t1a'],
     },
     {
       id: 't2',
       status: 'confirmed',
       cards: [makeCard('t2a', identical), makeCard('t2b', identical)],
-      selected: ['v4:t2a'],
+      selected: ['v1:t2a'],
     },
   ]);
 
@@ -405,7 +400,7 @@ test('fitPreferences scores ties as 0.5 and achieves 1.0 on clean separable inde
       makeCard(`sep-${i}-n1`, rejected),
       makeCard(`sep-${i}-n2`, rejected),
     ],
-    selected: [`v4:sep-${i}-p1`, `v4:sep-${i}-p2`],
+    selected: [`v1:sep-${i}-p1`, `v1:sep-${i}-p2`],
   }));
 
   const sepRes = fitPreferences(makeSession(rounds));
@@ -466,133 +461,82 @@ test('isExperimentalPreferenceResult enforces profile, accuracy, and comparableR
   );
 });
 
-test('selectRandomV4Seed preserves baseline behavior without profile and ranks distinct candidates with profile', async () => {
-  const designLow = makeSyntheticV4Design({
+test('selectRandomSeed picks first diverse valid v1 candidate and honors AbortSignal', async () => {
+  const designLow = makeSyntheticDesign({
     compositionFamily: 'divided',
     compositionId: 'divided-horizontal',
     colors: ['#1e3a8a', '#f8fafc'],
     symbolIds: [],
   });
-  const designMid = makeSyntheticV4Design({
+  const designMid = makeSyntheticDesign({
     compositionFamily: 'wedge',
     compositionId: 'wedge-hoist-motif',
     colors: ['#14532d', '#ffd100'],
     symbolIds: ['star'],
   });
-  const designHigh = makeSyntheticV4Design({
+  const designHigh = makeSyntheticDesign({
     compositionFamily: 'cross',
     compositionId: 'cross-hub-motif',
     colors: ['#7f1d1d', '#ffffff'],
     symbolIds: ['eagle'],
   });
 
-  const designMap = new Map<string, V4Design>([
-    ['v4:cand-low', designLow],
-    ['v4:cand-mid', designMid],
-    ['v4:cand-high', designHigh],
-    ['v4:cand-high-tie', designHigh],
+  const designMap = new Map<string, GeneratedFlag>([
+    ['v1:cand-low', designLow],
+    ['v1:cand-mid', designMid],
+    ['v1:cand-high', designHigh],
   ]);
 
-  const profile: PreferenceProfile = {
-    featureVersion: 1,
-    weights: makeZeroFeatures({
-      'compFamily:cross': 2.0,
-      'compFamily:wedge': 1.0,
-      'compFamily:divided': -1.0,
-    }),
-  };
-
-  // 1. Without profile & empty recent: returns first candidate immediately (1 call).
+  // 1. Empty recent: returns first candidate immediately (1 call).
   {
-    const queue = [makeV4Seed('cand-low'), makeV4Seed('cand-high')];
+    const queue = [makeV1Seed('cand-low'), makeV1Seed('cand-high')];
     let idx = 0;
     let generateCalls = 0;
-    const picked = await selectRandomV4Seed([], undefined, undefined, {
+    const picked = await selectRandomSeed([], undefined, {
       maxCandidates: 2,
       createCandidateSeed: () => queue[idx++],
-      generateV4: async (seed) => {
+      generateFlag: async (seed) => {
         generateCalls++;
         return designMap.get(seed.value)!;
       },
     });
-    assert.equal(picked.value, 'v4:cand-low');
+    assert.equal(picked.value, 'v1:cand-low');
     assert.equal(generateCalls, 1);
   }
 
-  // 2. With profile & empty recent: evaluates all candidates and selects highest-scoring.
+  // 2. Similarity guard: skips candidate matching recent, picks distinct mid.
   {
-    const queue = [makeV4Seed('cand-low'), makeV4Seed('cand-mid'), makeV4Seed('cand-high')];
+    const queue = [makeV1Seed('cand-high'), makeV1Seed('cand-mid')];
     let idx = 0;
-    let generateCalls = 0;
-    const picked = await selectRandomV4Seed([], undefined, profile, {
-      maxCandidates: 3,
-      createCandidateSeed: () => queue[idx++],
-      generateV4: async (seed) => {
-        generateCalls++;
-        return designMap.get(seed.value)!;
-      },
-    });
-    assert.equal(picked.value, 'v4:cand-high');
-    assert.equal(generateCalls, 3);
-  }
-
-  // 3. With profile & similarity guard: rejects high-scoring candidate that matches recent, picks distinct mid.
-  {
-    const queue = [makeV4Seed('cand-high'), makeV4Seed('cand-low'), makeV4Seed('cand-mid')];
-    let idx = 0;
-    const picked = await selectRandomV4Seed([designHigh.visualSignature], undefined, profile, {
-      maxCandidates: 3,
-      createCandidateSeed: () => queue[idx++],
-      generateV4: async (seed) => designMap.get(seed.value)!,
-    });
-    assert.equal(picked.value, 'v4:cand-mid');
-  }
-
-  // 4. Deterministic tie-break: earlier candidate wins on identical score.
-  {
-    const queue = [makeV4Seed('cand-high'), makeV4Seed('cand-high-tie')];
-    let idx = 0;
-    const picked = await selectRandomV4Seed([], undefined, profile, {
+    const picked = await selectRandomSeed([designHigh.visualSignature], undefined, {
       maxCandidates: 2,
       createCandidateSeed: () => queue[idx++],
-      generateV4: async (seed) => designMap.get(seed.value)!,
+      generateFlag: async (seed) => designMap.get(seed.value)!,
     });
-    assert.equal(picked.value, 'v4:cand-high');
+    assert.equal(picked.value, 'v1:cand-mid');
   }
 
-  // 5. All candidates similar -> falls back to farthest candidate even with profile.
-  {
-    const queue = [makeV4Seed('cand-high'), makeV4Seed('cand-high-tie')];
-    let idx = 0;
-    const picked = await selectRandomV4Seed([designHigh.visualSignature], undefined, profile, {
-      maxCandidates: 2,
-      createCandidateSeed: () => queue[idx++],
-      generateV4: async (seed) => designMap.get(seed.value)!,
-    });
-    assert.equal(picked.value, 'v4:cand-high');
-  }
-
-  // 6. AbortSignal cancellation (pre-aborted and mid-loop).
+  // 3. AbortSignal cancellation (pre-aborted and mid-loop).
   {
     const preAborted = new AbortController();
     preAborted.abort();
     await assert.rejects(
-      () => selectRandomV4Seed([], preAborted.signal, profile),
+      () => selectRandomSeed([], preAborted.signal),
       (err: unknown) => err instanceof DOMException && err.name === 'AbortError',
     );
 
     const midAbort = new AbortController();
-    const queue = [makeV4Seed('cand-low'), makeV4Seed('cand-mid'), makeV4Seed('cand-high')];
+    const queue = [makeV1Seed('cand-high'), makeV1Seed('cand-mid')];
     let idx = 0;
     let calls = 0;
     await assert.rejects(
       () =>
-        selectRandomV4Seed([], midAbort.signal, profile, {
-          maxCandidates: 3,
+        selectRandomSeed([designHigh.visualSignature], midAbort.signal, {
+          maxCandidates: 2,
           createCandidateSeed: () => queue[idx++],
-          generateV4: async (seed) => {
+          generateFlag: async (seed) => {
             calls++;
-            if (calls === 2) {
+            if (calls === 1) {
               midAbort.abort();
             }
             return designMap.get(seed.value)!;
@@ -600,60 +544,6 @@ test('selectRandomV4Seed preserves baseline behavior without profile and ranks d
         }),
       (err: unknown) => err instanceof DOMException && err.name === 'AbortError',
     );
-    assert.equal(calls, 2);
-  }
-});
-
-test('preference ranking localStorage helpers degrade safely and persist boolean flag', () => {
-  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-
-  try {
-    // Missing localStorage
-    Object.defineProperty(globalThis, 'localStorage', {
-      configurable: true,
-      value: undefined,
-    });
-    assert.equal(loadPreferenceRankingEnabled(), false);
-    assert.doesNotThrow(() => savePreferenceRankingEnabled(true));
-
-    // Working mock localStorage
-    const store = new Map<string, string>();
-    Object.defineProperty(globalThis, 'localStorage', {
-      configurable: true,
-      value: {
-        getItem: (key: string) => store.get(key) ?? null,
-        setItem: (key: string, value: string) => {
-          store.set(key, value);
-        },
-      },
-    });
-    assert.equal(loadPreferenceRankingEnabled(), false);
-    savePreferenceRankingEnabled(true);
-    assert.equal(store.get(PREFERENCE_RANKING_STORAGE_KEY), 'true');
-    assert.equal(loadPreferenceRankingEnabled(), true);
-    savePreferenceRankingEnabled(false);
-    assert.equal(store.get(PREFERENCE_RANKING_STORAGE_KEY), 'false');
-    assert.equal(loadPreferenceRankingEnabled(), false);
-
-    // Throwing localStorage (e.g. private mode / SecurityError)
-    Object.defineProperty(globalThis, 'localStorage', {
-      configurable: true,
-      value: {
-        getItem: () => {
-          throw new Error('blocked');
-        },
-        setItem: () => {
-          throw new Error('blocked');
-        },
-      },
-    });
-    assert.equal(loadPreferenceRankingEnabled(), false);
-    assert.doesNotThrow(() => savePreferenceRankingEnabled(true));
-  } finally {
-    if (originalDescriptor) {
-      Object.defineProperty(globalThis, 'localStorage', originalDescriptor);
-    } else {
-      Reflect.deleteProperty(globalThis, 'localStorage');
-    }
+    assert.equal(calls, 1);
   }
 });

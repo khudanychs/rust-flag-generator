@@ -116,7 +116,7 @@ button.pref-mode-toggle:hover:not(:disabled) {
   overflow: hidden;
   border: 1px solid var(--border);
   background: var(--code-bg);
-  accent-color: #4f46e5;
+  accent-color: var(--accent);
 }
 
 .flag-review-progress-bar::-webkit-progress-bar {
@@ -125,13 +125,13 @@ button.pref-mode-toggle:hover:not(:disabled) {
 }
 
 .flag-review-progress-bar::-webkit-progress-value {
-  background: #4f46e5;
+  background: var(--accent);
   border-radius: 999px;
   transition: width 0.2s ease;
 }
 
 .flag-review-progress-bar::-moz-progress-bar {
-  background: #4f46e5;
+  background: var(--accent);
   border-radius: 999px;
 }
 
@@ -202,25 +202,17 @@ button.pref-mode-toggle:hover:not(:disabled) {
 }
 
 .flag-review-card:hover:not(:disabled) {
-  border-color: #6366f1;
+  border-color: var(--accent-hover);
 }
 
 .flag-review-card[aria-pressed="true"] {
-  border-color: #4f46e5;
-  box-shadow: 0 0 0 3px #4f46e5;
-  background: #e0e7ff;
-}
-
-@media (prefers-color-scheme: dark) {
-  .flag-review-card[aria-pressed="true"] {
-    border-color: #818cf8;
-    box-shadow: 0 0 0 3px #818cf8;
-    background: #312e81;
-  }
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent);
+  background: var(--accent-bg);
 }
 
 .flag-review-card:focus-visible {
-  outline: 3px solid var(--accent);
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
 
@@ -229,15 +221,15 @@ button.pref-mode-toggle:hover:not(:disabled) {
   width: 100%;
   aspect-ratio: 3 / 2;
   overflow: hidden;
-  border-radius: 6px;
-  background: #9ca3af;
+  border-radius: 0;
+  background: transparent;
 }
 
 .flag-review-card-image {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
 }
 
 .flag-review-badge {
@@ -260,7 +252,8 @@ button.pref-mode-toggle:hover:not(:disabled) {
 }
 
 .flag-review-card[aria-pressed="true"] .flag-review-badge {
-  background: #4f46e5;
+  background: var(--accent);
+  color: var(--accent-fg);
   border-color: #fff;
 }
 
@@ -298,15 +291,15 @@ button.pref-mode-toggle:hover:not(:disabled) {
 }
 
 button.flag-review-confirm {
-  border: 1px solid #4f46e5;
-  background: #4f46e5;
-  color: #fff;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--accent-fg);
   min-width: 10rem;
 }
 
 button.flag-review-confirm:hover:not(:disabled) {
-  background: #4338ca;
-  border-color: #4338ca;
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 
 /* Personal Results Panel (shown once approvedCount >= 100) */

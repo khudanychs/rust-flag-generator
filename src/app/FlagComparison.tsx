@@ -5,33 +5,29 @@ import {
   useRef,
   useState,
   type JSX,
-  type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import "./flag-comparison.css";
 import {
-  COMPARISON_PAIR_COUNT,
-  createComparisonStudy,
-  exportComparisonStudy,
-  getSideMode,
-  loadComparisonStudy,
-  recordPairVote,
-  renderComparisonPairSvgs,
-  resolveChosenEdition,
-  saveComparisonStudy,
-  summarizeComparisonStudy,
-  type ComparisonEdition,
-  type ComparisonStudy,
-  type PairVote,
-} from "../flags/preferences/comparison.ts";
+  buildDuelTelemetryPayload,
+  createInitialDuelState,
+  DUEL_PAIR_COUNT,
+  loadDuelState,
+  recordDuelVote,
+  saveDuelState,
+  undoLastDuelVote,
+  type PersistedDuelState,
+} from "./duel-store.ts";
+import {
+  requestComparisonDuel,
+  submitComparisonTelemetry,
+  type DuelGamePayload,
+  type DuelVote,
+} from "./flag-api.ts";
 
-type RenderedPairAssets = Readonly<{
+type RenderedPairUrls = Readonly<{
   leftUrl: string;
   rightUrl: string;
-  leftSvgHash: string;
-  rightSvgHash: string;
 }>;
-
-const CHOICE_ORDER: readonly PairVote[] = ["left", "right", "neither"];
 
 function isAbortError(err: unknown): boolean {
   return (
@@ -46,17 +42,6 @@ function createSvgBlobUrl(svg: string): string {
   );
 }
 
-function formatEditionLabel(edition: ComparisonEdition): string {
-  return edition === "baseline" ? "Original (baseline)" : "New (candidate)";
-}
-
-function formatVoteOutcome(
-  edition: ComparisonEdition | "neither",
-): string {
-  if (edition === "neither") return "Neither";
-  return formatEditionLabel(edition);
-}
-
 function readExplicitStudySeed(): string | null {
   try {
     const param = new URLSearchParams(window.location.search).get("study");
@@ -67,40 +52,35 @@ function readExplicitStudySeed(): string | null {
   }
 }
 
+function generatorUrlForSeed(seed: string): string {
+  return `/?seed=${encodeURIComponent(seed)}`;
+}
+
 /**
- * Blind 10-pair A/B comparison subpage (/compare).
- *
- * Pre-generates all 10 baseline-vs-candidate v8 flag pairs and hidden randomized
- * side assignments before voting begins, hides edition labels and seeds until all
- * 10 pairs are completed, persists progress separately from Rate Flags, and reveals
- * summary counts, seeds, and JSON export once complete.
+ * 10-round Flag Duel subpage (/compare):
+ * - Fetches 10 pairs of v1 flags upfront from the server API for instant 0ms round transitions.
+ * - Borderless 1-click voting with a sleek centered Neither pill, Undo, and desktop-only keyboard badges.
+ * - Submits anonymous telemetry once on round-10 completion and displays winning flags with Generator links.
  */
 export function FlagComparison(): JSX.Element {
-  const [study, setStudy] = useState<ComparisonStudy | null>(null);
-  const [renderedPairs, setRenderedPairs] = useState<
-    Readonly<Record<number, RenderedPairAssets>>
-  >({});
-  const [pendingChoice, setPendingChoice] = useState<PairVote | null>(null);
+  const [game, setGame] = useState<DuelGamePayload | null>(null);
+  const [duelState, setDuelState] = useState<PersistedDuelState | null>(null);
+  const [pairUrls, setPairUrls] = useState<readonly RenderedPairUrls[]>([]);
   const [isInitializing, setIsInitializing] = useState(true);
-  const [isRenderingPair, setIsRenderingPair] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
+  const [telemetryFailed, setTelemetryFailed] = useState(false);
   const [statusNote, setStatusNote] = useState<string>(
-    "Preparing 10 blind flag pairs…",
+    "Preparing 10 Flag Duel matchups…",
   );
 
   const mountedRef = useRef(true);
   const initAbortRef = useRef<AbortController | null>(null);
-  const renderAbortRef = useRef<AbortController | null>(null);
   const activeUrlsRef = useRef<string[]>([]);
-  const renderedPairsRef = useRef<Record<number, RenderedPairAssets>>({});
   const lastCommittedCountRef = useRef<number>(-1);
-  const studyRef = useRef<ComparisonStudy | null>(null);
+  const duelStateRef = useRef<PersistedDuelState | null>(null);
+  const telemetryInFlightRef = useRef<string | null>(null);
 
-  const leftButtonRef = useRef<HTMLButtonElement | null>(null);
-  const rightButtonRef = useRef<HTMLButtonElement | null>(null);
-  const neitherButtonRef = useRef<HTMLButtonElement | null>(null);
-  const pairHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const revealHeadingRef = useRef<HTMLHeadingElement | null>(null);
 
   const revokeAllUrls = useCallback(() => {
@@ -108,105 +88,81 @@ export function FlagComparison(): JSX.Element {
       URL.revokeObjectURL(url);
     }
     activeUrlsRef.current = [];
-    renderedPairsRef.current = {};
-    setRenderedPairs({});
+    setPairUrls([]);
   }, []);
 
-  const ensurePairRendered = useCallback(
-    async (
-      targetStudy: ComparisonStudy,
-      index: number,
-      signal: AbortSignal,
-    ): Promise<RenderedPairAssets | null> => {
-      const existing = renderedPairsRef.current[index];
-      if (existing) return existing;
-
-      const pair = targetStudy.pairs[index];
-      if (!pair) return null;
-
-      const rendered = await renderComparisonPairSvgs(pair, {
-        size: targetStudy.dimensions,
-        signal,
-      });
-      if (signal.aborted || !mountedRef.current) return null;
-
-      const assets: RenderedPairAssets = {
-        leftUrl: createSvgBlobUrl(rendered.leftSvg),
-        rightUrl: createSvgBlobUrl(rendered.rightSvg),
-        leftSvgHash: rendered.leftSvgHash,
-        rightSvgHash: rendered.rightSvgHash,
-      };
-      activeUrlsRef.current.push(assets.leftUrl, assets.rightUrl);
-      renderedPairsRef.current = {
-        ...renderedPairsRef.current,
-        [index]: assets,
-      };
-      setRenderedPairs(renderedPairsRef.current);
-      return assets;
-    },
-    [],
-  );
-
-  const initializeStudy = useCallback(
+  const initializeDuel = useCallback(
     async (options: { forceNew?: boolean } = {}) => {
       initAbortRef.current?.abort();
-      renderAbortRef.current?.abort();
       const controller = new AbortController();
       initAbortRef.current = controller;
 
       revokeAllUrls();
-      setPendingChoice(null);
       setLoadError(null);
       setStorageWarning(null);
+      setTelemetryFailed(false);
+      telemetryInFlightRef.current = null;
       setIsInitializing(true);
       setStatusNote(
         options.forceNew
-          ? "Creating a fresh set of 10 blind flag pairs…"
-          : "Loading blind comparison study…",
+          ? "Drawing 10 fresh Flag Duel matchups…"
+          : "Loading Flag Duel…",
       );
 
       try {
         const explicitSeed = options.forceNew ? null : readExplicitStudySeed();
-        const saved = options.forceNew ? null : loadComparisonStudy();
+        const saved = options.forceNew ? null : loadDuelState();
 
-        let nextStudy: ComparisonStudy;
-        let restored = false;
+        const targetSeed =
+          saved && (!explicitSeed || saved.studySeed === explicitSeed)
+            ? saved.studySeed
+            : explicitSeed ?? undefined;
 
-        if (saved && (!explicitSeed || saved.studySeed === explicitSeed)) {
-          nextStudy = saved;
-          restored = true;
-        } else {
-          nextStudy = await createComparisonStudy(explicitSeed ?? undefined, {
-            signal: controller.signal,
-          });
-          if (controller.signal.aborted || !mountedRef.current) return;
+        const nextGame = await requestComparisonDuel(
+          targetSeed,
+          controller.signal,
+        );
+        if (controller.signal.aborted || !mountedRef.current) return;
 
-          const savedOk = saveComparisonStudy(nextStudy);
+        const restored =
+          saved !== null && saved.studySeed === nextGame.studySeed;
+        const nextState = restored
+          ? saved
+          : createInitialDuelState(nextGame.studySeed);
+
+        if (!restored) {
+          const savedOk = saveDuelState(nextState);
           if (!savedOk) {
             setStorageWarning(
-              "Browser storage is unavailable. Progress will not persist across reloads; export JSON when finished.",
+              "Browser storage is unavailable. Progress will not persist across reloads.",
             );
           }
         }
 
-        if (controller.signal.aborted || !mountedRef.current) return;
+        const urls: RenderedPairUrls[] = nextGame.pairs.map((pair) => ({
+          leftUrl: createSvgBlobUrl(pair.leftSvg),
+          rightUrl: createSvgBlobUrl(pair.rightSvg),
+        }));
+        activeUrlsRef.current = urls.flatMap((u) => [u.leftUrl, u.rightUrl]);
 
-        studyRef.current = nextStudy;
-        lastCommittedCountRef.current = nextStudy.votes.length;
-        setStudy(nextStudy);
+        duelStateRef.current = nextState;
+        lastCommittedCountRef.current = nextState.votes.length;
+        setGame(nextGame);
+        setDuelState(nextState);
+        setPairUrls(urls);
         setIsInitializing(false);
 
-        if (nextStudy.votes.length >= nextStudy.pairs.length) {
+        if (nextState.votes.length >= nextGame.pairs.length) {
           setStatusNote(
             restored
-              ? "Restored completed 10-pair comparison results."
-              : "All 10 pairs completed. Results revealed.",
+              ? "Restored completed 10-round Flag Duel results."
+              : "All 10 rounds completed.",
           );
         } else {
           setStatusNote(
             restored
-              ? `Restored comparison at pair ${nextStudy.votes.length + 1} of ${nextStudy.pairs.length}.`
-              : `Pair 1 of ${nextStudy.pairs.length} ready. Choose which flag you would download.`,
+              ? `Restored round ${nextState.votes.length + 1} of ${nextGame.pairs.length}.`
+              : `Round 1 of ${nextGame.pairs.length} ready. Pick the better flag, or skip both.`,
           );
         }
       } catch (err: unknown) {
@@ -219,7 +175,7 @@ export function FlagComparison(): JSX.Element {
         }
         const message = err instanceof Error ? err.message : String(err);
         setLoadError(message);
-        setStatusNote(`Could not prepare comparison study: ${message}`);
+        setStatusNote(`Could not prepare Flag Duel: ${message}`);
         setIsInitializing(false);
       }
     },
@@ -230,128 +186,138 @@ export function FlagComparison(): JSX.Element {
     mountedRef.current = true;
     const timer = window.setTimeout(() => {
       if (mountedRef.current) {
-        void initializeStudy();
+        void initializeDuel();
       }
     }, 0);
     return () => {
       window.clearTimeout(timer);
       mountedRef.current = false;
       initAbortRef.current?.abort();
-      renderAbortRef.current?.abort();
       for (const url of activeUrlsRef.current) {
         URL.revokeObjectURL(url);
       }
       activeUrlsRef.current = [];
     };
-  }, [initializeStudy]);
+  }, [initializeDuel]);
 
-  const summary = useMemo(
-    () => (study ? summarizeComparisonStudy(study) : null),
-    [study],
-  );
+  const totalPairs = game?.pairs.length ?? DUEL_PAIR_COUNT;
+  const completedVotes = duelState?.votes.length ?? 0;
+  const currentIndex = completedVotes;
+  const isCompleted = game !== null && completedVotes >= totalPairs;
 
-  const currentIndex = study ? study.votes.length : 0;
-  const isCompleted = summary?.completed ?? false;
-
-  // Render the active pair immediately (and prefetch the next pair), or render all 10 on reveal.
+  // Submit anonymous telemetry once upon finishing round 10.
   useEffect(() => {
-    if (!study) return;
-    renderAbortRef.current?.abort();
-    const controller = new AbortController();
-    renderAbortRef.current = controller;
+    if (!isCompleted || !game || !duelState || duelState.telemetrySent) return;
+    if (telemetryInFlightRef.current === duelState.studySeed) {
+      return;
+    }
 
-    const run = async () => {
-      try {
-        if (isCompleted) {
-          setIsRenderingPair(true);
-          for (let i = 0; i < study.pairs.length; i++) {
-            if (controller.signal.aborted || !mountedRef.current) return;
-            await ensurePairRendered(study, i, controller.signal);
-          }
-          if (!controller.signal.aborted && mountedRef.current) {
-            setIsRenderingPair(false);
-          }
-          return;
-        }
+    telemetryInFlightRef.current = duelState.studySeed;
 
-        if (!renderedPairsRef.current[currentIndex]) {
-          setIsRenderingPair(true);
-        }
-        await ensurePairRendered(study, currentIndex, controller.signal);
-        if (controller.signal.aborted || !mountedRef.current) return;
-        setIsRenderingPair(false);
+    const payload = buildDuelTelemetryPayload(game, duelState);
+    void submitComparisonTelemetry(payload).then((result) => {
+      if (!mountedRef.current) return;
+      if (duelStateRef.current?.studySeed !== game.studySeed) return;
 
-        if (currentIndex + 1 < study.pairs.length) {
-          await ensurePairRendered(study, currentIndex + 1, controller.signal);
-        }
-      } catch (err: unknown) {
-        if (
-          controller.signal.aborted ||
-          !mountedRef.current ||
-          isAbortError(err)
-        ) {
-          return;
-        }
-        const message = err instanceof Error ? err.message : String(err);
-        setLoadError(message);
-        setIsRenderingPair(false);
+      if (result.ok) {
+        const updated: PersistedDuelState = {
+          ...duelStateRef.current,
+          telemetrySent: true,
+        };
+        duelStateRef.current = updated;
+        setDuelState(updated);
+        saveDuelState(updated);
+        setTelemetryFailed(false);
+      } else {
+        telemetryInFlightRef.current = null;
+        setTelemetryFailed(true);
       }
-    };
+    });
+  }, [isCompleted, game, duelState]);
 
-    void run();
+  const telemetryStatus: "sending" | "sent" | "failed" = duelState?.telemetrySent
+    ? "sent"
+    : telemetryFailed
+      ? "failed"
+      : "sending";
 
-    return () => {
-      controller.abort();
-    };
-  }, [study, currentIndex, isCompleted, ensurePairRendered]);
+  const handleVote = useCallback(
+    (vote: DuelVote) => {
+      const activeGame = game;
+      const activeState = duelStateRef.current;
+      if (!activeGame || !activeState || isInitializing || isCompleted) {
+        return;
+      }
 
-  const focusChoiceButton = useCallback((choice: PairVote) => {
-    if (choice === "left") leftButtonRef.current?.focus();
-    else if (choice === "right") rightButtonRef.current?.focus();
-    else neitherButtonRef.current?.focus();
-  }, []);
+      if (
+        currentIndex >= activeGame.pairs.length ||
+        activeState.votes.length !== currentIndex ||
+        lastCommittedCountRef.current !== currentIndex
+      ) {
+        return;
+      }
 
-  const handleSelectChoice = useCallback(
-    (choice: PairVote) => {
-      if (!study || isCompleted || isInitializing || isRenderingPair) return;
-      setPendingChoice(choice);
-      const label =
-        choice === "left"
-          ? "Left flag"
-          : choice === "right"
-            ? "Right flag"
-            : "Neither flag";
-      setStatusNote(
-        `Selected ${label} for pair ${study.votes.length + 1} of ${study.pairs.length}. Confirm to continue.`,
+      const updated = recordDuelVote(
+        activeState,
+        currentIndex,
+        vote,
+        activeGame.pairs.length,
       );
-    },
-    [study, isCompleted, isInitializing, isRenderingPair],
-  );
+      if (updated === activeState) return;
 
-  const handleRadioKeyDown = useCallback(
-    (choice: PairVote, e: ReactKeyboardEvent<HTMLButtonElement>) => {
-      const idx = CHOICE_ORDER.indexOf(choice);
-      if (idx === -1) return;
+      lastCommittedCountRef.current = updated.votes.length;
+      duelStateRef.current = updated;
+      setDuelState(updated);
 
-      if (e.key === "ArrowRight" || e.key === "ArrowDown") {
-        e.preventDefault();
-        const next = CHOICE_ORDER[(idx + 1) % CHOICE_ORDER.length];
-        handleSelectChoice(next);
-        focusChoiceButton(next);
-      } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
-        e.preventDefault();
-        const prev =
-          CHOICE_ORDER[(idx - 1 + CHOICE_ORDER.length) % CHOICE_ORDER.length];
-        handleSelectChoice(prev);
-        focusChoiceButton(prev);
+      const savedOk = saveDuelState(updated);
+      if (!savedOk) {
+        setStorageWarning(
+          "Browser storage is unavailable. Progress will not persist across reloads.",
+        );
+      }
+
+      const choiceLabel =
+        vote === "left" ? "Left flag" : vote === "right" ? "Right flag" : "Neither";
+
+      if (updated.votes.length >= activeGame.pairs.length) {
+        setStatusNote(
+          `Picked ${choiceLabel} on round ${currentIndex + 1}. All ${activeGame.pairs.length} rounds completed!`,
+        );
+        window.requestAnimationFrame(() => {
+          revealHeadingRef.current?.focus({ preventScroll: true });
+        });
+      } else {
+        setStatusNote(
+          `Picked ${choiceLabel} for round ${currentIndex + 1}. Now viewing round ${updated.votes.length + 1} of ${activeGame.pairs.length}.`,
+        );
       }
     },
-    [handleSelectChoice, focusChoiceButton],
+    [game, currentIndex, isInitializing, isCompleted],
   );
 
-  // Number-key shortcuts (1 = left, 2 = right, 3 = neither) during active blind voting.
+  const handleUndo = useCallback(() => {
+    const activeGame = game;
+    const activeState = duelStateRef.current;
+    if (!activeGame || !activeState || isInitializing || isCompleted) {
+      return;
+    }
+    if (activeState.votes.length === 0) return;
+
+    const updated = undoLastDuelVote(activeState, activeGame.pairs.length);
+    if (updated === activeState) return;
+
+    lastCommittedCountRef.current = updated.votes.length;
+    duelStateRef.current = updated;
+    setDuelState(updated);
+    saveDuelState(updated);
+    setStatusNote(
+      `Undid previous choice. Now back on round ${updated.votes.length + 1} of ${activeGame.pairs.length}.`,
+    );
+  }, [game, isInitializing, isCompleted]);
+
+  // Keyboard shortcuts during active duel: 1 = Left, 2 = Right, 3 = Neither, Z / Backspace = Undo.
   useEffect(() => {
-    if (!study || isCompleted || isInitializing || isRenderingPair) return;
+    if (!game || isCompleted || isInitializing) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
@@ -364,162 +330,146 @@ export function FlagComparison(): JSX.Element {
       ) {
         return;
       }
+
+      const clearStaleFocus = () => {
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && active.closest(".flag-comparison")) {
+          active.blur();
+        }
+      };
+
       if (e.key === "1") {
         e.preventDefault();
-        handleSelectChoice("left");
-        focusChoiceButton("left");
+        clearStaleFocus();
+        handleVote("left");
       } else if (e.key === "2") {
         e.preventDefault();
-        handleSelectChoice("right");
-        focusChoiceButton("right");
+        clearStaleFocus();
+        handleVote("right");
       } else if (e.key === "3") {
         e.preventDefault();
-        handleSelectChoice("neither");
-        focusChoiceButton("neither");
+        clearStaleFocus();
+        handleVote("neither");
+      } else if (
+        e.key === "z" ||
+        e.key === "Z" ||
+        e.key === "Backspace"
+      ) {
+        if ((duelStateRef.current?.votes.length ?? 0) > 0) {
+          e.preventDefault();
+          clearStaleFocus();
+          handleUndo();
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
-    study,
-    isCompleted,
-    isInitializing,
-    isRenderingPair,
-    handleSelectChoice,
-    focusChoiceButton,
-  ]);
+  }, [game, isCompleted, isInitializing, handleVote, handleUndo]);
 
-  const handleConfirmChoice = useCallback(() => {
-    const activeStudy = studyRef.current;
-    if (
-      !activeStudy ||
-      pendingChoice === null ||
-      isInitializing ||
-      isRenderingPair
-    ) {
-      return;
-    }
-
-    // Bind to the currently rendered `currentIndex` so two clicks in the same React render tick
-    // cannot both commit against the updated ref before `setPendingChoice(null)` flushes.
-    if (
-      currentIndex >= activeStudy.pairs.length ||
-      activeStudy.votes.length !== currentIndex ||
-      lastCommittedCountRef.current !== currentIndex
-    ) {
-      return;
-    }
-
-    const updated = recordPairVote(activeStudy, currentIndex, pendingChoice);
-    if (updated === activeStudy) return;
-
-    lastCommittedCountRef.current = updated.votes.length;
-    studyRef.current = updated;
-    setPendingChoice(null);
-    setStudy(updated);
-
-    const savedOk = saveComparisonStudy(updated);
-    if (!savedOk) {
-      setStorageWarning(
-        "Browser storage is unavailable. Progress will not persist across reloads; export JSON when finished.",
-      );
-    }
-
-    if (updated.votes.length >= updated.pairs.length) {
-      const nextSummary = summarizeComparisonStudy(updated);
-      setStatusNote(
-        `All ${updated.pairs.length} pairs completed. Results revealed: ${nextSummary.baseline} original, ${nextSummary.candidate} new, ${nextSummary.neither} neither.`,
-      );
-      window.requestAnimationFrame(() => {
-        revealHeadingRef.current?.focus();
-      });
-    } else {
-      setStatusNote(
-        `Saved choice for pair ${currentIndex + 1} of ${updated.pairs.length}. Now viewing pair ${updated.votes.length + 1} of ${updated.pairs.length}.`,
-      );
-      window.requestAnimationFrame(() => {
-        pairHeadingRef.current?.focus();
-      });
-    }
-  }, [currentIndex, pendingChoice, isInitializing, isRenderingPair]);
-
-  const handleExportJson = useCallback(() => {
-    if (!study || !isCompleted) return;
-    const hashes = study.pairs.map((_, index) => {
-      const assets = renderedPairsRef.current[index];
-      return assets
-        ? { leftSvgHash: assets.leftSvgHash, rightSvgHash: assets.rightSvgHash }
-        : { leftSvgHash: "", rightSvgHash: "" };
+  const handleDownloadJson = useCallback(() => {
+    if (!game || !duelState || !isCompleted) return;
+    const payload = buildDuelTelemetryPayload(game, duelState);
+    const blob = new Blob([`${JSON.stringify(payload, null, 2)}\n`], {
+      type: "application/json",
     });
-    const allHashed = hashes.every(
-      (h) => h.leftSvgHash.length > 0 && h.rightSvgHash.length > 0,
-    );
-    const blob = exportComparisonStudy(study, allHashed ? hashes : undefined);
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `flag-comparison-${study.studySeed}.json`;
+    link.download = `flag-duel-${game.studySeed}.json`;
     document.body.appendChild(link);
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setStatusNote("Downloaded comparison results JSON.");
-  }, [study, isCompleted]);
+    setStatusNote("Downloaded Flag Duel results JSON.");
+  }, [game, duelState, isCompleted]);
 
-  const handleStartNewStudy = useCallback(() => {
+  const handleStartNewDuel = useCallback(() => {
     if (window.location.search.includes("study=")) {
       window.history.replaceState(null, "", window.location.pathname);
     }
-    void initializeStudy({ forceNew: true });
-  }, [initializeStudy]);
+    void initializeDuel({ forceNew: true });
+  }, [initializeDuel]);
 
-  const totalPairs = study?.pairs.length ?? COMPARISON_PAIR_COUNT;
-  const completedVotes = study?.votes.length ?? 0;
-  const currentAssets = renderedPairs[currentIndex];
+  const summary = useMemo(() => {
+    if (!game || !duelState) {
+      return { picked: 0, neither: 0 };
+    }
+    let picked = 0;
+    let neither = 0;
+    for (let i = 0; i < Math.min(duelState.votes.length, game.pairs.length); i++) {
+      if (duelState.votes[i] === "neither") neither++;
+      else picked++;
+    }
+    return { picked, neither };
+  }, [game, duelState]);
+
+  const pickedFlags = useMemo(() => {
+    if (!game || !duelState || !isCompleted) return [];
+    const winners: Array<{
+      pairNumber: number;
+      seed: string;
+      url: string;
+    }> = [];
+    for (let i = 0; i < game.pairs.length; i++) {
+      const vote = duelState.votes[i];
+      const pair = game.pairs[i];
+      const urls = pairUrls[i];
+      if (!pair || !urls || vote === "neither") continue;
+      winners.push({
+        pairNumber: pair.pairNumber,
+        seed: vote === "left" ? pair.leftSeed : pair.rightSeed,
+        url: vote === "left" ? urls.leftUrl : urls.rightUrl,
+      });
+    }
+    return winners;
+  }, [game, duelState, isCompleted, pairUrls]);
+
+  const currentUrls = pairUrls[currentIndex];
 
   return (
-    <main className="flag-comparison" aria-label="Blind flag comparison">
-      <a className="flag-comparison-nav" href="/">
-        ← Flag Generator
-      </a>
-
-      <header className="flag-comparison-header">
-        <div className="flag-comparison-heading-group">
-          <h1>Blind Flag Comparison</h1>
-          <p className="flag-comparison-prompt">
-            {isCompleted
-              ? "All 10 blind pairs are complete. Review the revealed editions and seeds below."
-              : "Choose which flag you would download, or choose neither. Editions and seeds stay hidden until all 10 pairs are done."}
-          </p>
-        </div>
+    <main className="flag-comparison" aria-label="Flag Duel">
+      <header className="flag-comparison-topbar">
+        <a className="flag-comparison-nav" href="/">
+          ← Flag Generator
+        </a>
 
         <div className="flag-comparison-progress">
           <div className="flag-comparison-progress-meta">
             <span>
               {isCompleted ? (
-                <strong>Completed ({totalPairs} / {totalPairs})</strong>
+                <strong>
+                  {totalPairs} / {totalPairs}
+                </strong>
               ) : (
                 <>
-                  Pair{" "}
+                  Round{" "}
                   <strong>
                     {Math.min(completedVotes + 1, totalPairs)} / {totalPairs}
                   </strong>
                 </>
               )}
             </span>
-            <span>{completedVotes} voted</span>
           </div>
           <progress
             className="flag-comparison-progress-bar"
             value={completedVotes}
             max={totalPairs}
-            aria-label="Blind comparison progress"
+            aria-label="Flag Duel progress"
           />
         </div>
       </header>
 
+      <div className="flag-comparison-intro">
+        <h1>Flag Duel</h1>
+        <p className="flag-comparison-prompt">
+          {isCompleted
+            ? "All 10 rounds complete. Open any winning design in the Generator."
+            : "Pick the better flag, or skip both."}
+        </p>
+      </div>
+
       <p
-        className="flag-comparison-status"
+        className="sr-only"
         role="status"
         aria-live="polite"
         aria-atomic="true"
@@ -539,7 +489,7 @@ export function FlagComparison(): JSX.Element {
           <button
             type="button"
             className="flag-comparison-restart"
-            onClick={() => void initializeStudy()}
+            onClick={() => void initializeDuel()}
           >
             Retry
           </button>
@@ -548,199 +498,157 @@ export function FlagComparison(): JSX.Element {
 
       {!isCompleted && (
         <section
-          className="flag-comparison-surface"
+          className="flag-duel-stage"
           aria-label={
-            study
-              ? `Pair ${currentIndex + 1} of ${totalPairs}`
-              : "Loading comparison pair"
+            game
+              ? `Round ${currentIndex + 1} of ${totalPairs}`
+              : "Loading Flag Duel"
           }
-          aria-busy={isInitializing || isRenderingPair}
+          aria-busy={isInitializing}
         >
-          <h2
-            ref={pairHeadingRef}
-            tabIndex={-1}
-            className="flag-comparison-pair-heading"
-          >
-            <span>
-              {study
-                ? `Pair ${currentIndex + 1} of ${totalPairs}: Which flag would you download?`
-                : "Preparing blind pairs…"}
-            </span>
-            <span className="flag-comparison-shortcut-hint">
-              Keys: 1 Left · 2 Right · 3 Neither
-            </span>
+          <h2 className="sr-only">
+            {game
+              ? `Round ${currentIndex + 1} of ${totalPairs}: Pick the better flag, or skip both.`
+              : "Preparing 10 matchups…"}
           </h2>
 
-          <div
-            className="flag-comparison-choices"
-            role="radiogroup"
-            aria-label="Choose which flag you would download"
-          >
-            <div className="flag-comparison-pair">
-              {isInitializing || isRenderingPair || !currentAssets ? (
-                <>
-                  <div className="flag-comparison-placeholder">Loading left flag…</div>
-                  <div className="flag-comparison-placeholder">Loading right flag…</div>
-                </>
-              ) : (
-                <>
-                  <button
-                    ref={leftButtonRef}
-                    type="button"
-                    role="radio"
-                    className="flag-comparison-card"
-                    aria-checked={pendingChoice === "left"}
-                    aria-label={`Left flag, pair ${currentIndex + 1} of ${totalPairs}`}
-                    tabIndex={pendingChoice === null || pendingChoice === "left" ? 0 : -1}
-                    onClick={() => handleSelectChoice("left")}
-                    onKeyDown={(e) => handleRadioKeyDown("left", e)}
-                  >
-                    <span className="flag-comparison-media">
-                      <img
-                        className="flag-comparison-image"
-                        src={currentAssets.leftUrl}
-                        width={768}
-                        height={512}
-                        alt={`Left flag option for pair ${currentIndex + 1}`}
-                        decoding="async"
-                      />
-                    </span>
-                    <span className="flag-comparison-card-footer">
-                      <span>Left flag</span>
-                      <span
-                        className="flag-comparison-radio-dot"
-                        aria-hidden="true"
-                      >
-                        {pendingChoice === "left" ? "✓" : ""}
-                      </span>
-                    </span>
-                  </button>
-
-                  <button
-                    ref={rightButtonRef}
-                    type="button"
-                    role="radio"
-                    className="flag-comparison-card"
-                    aria-checked={pendingChoice === "right"}
-                    aria-label={`Right flag, pair ${currentIndex + 1} of ${totalPairs}`}
-                    tabIndex={pendingChoice === "right" ? 0 : -1}
-                    onClick={() => handleSelectChoice("right")}
-                    onKeyDown={(e) => handleRadioKeyDown("right", e)}
-                  >
-                    <span className="flag-comparison-media">
-                      <img
-                        className="flag-comparison-image"
-                        src={currentAssets.rightUrl}
-                        width={768}
-                        height={512}
-                        alt={`Right flag option for pair ${currentIndex + 1}`}
-                        decoding="async"
-                      />
-                    </span>
-                    <span className="flag-comparison-card-footer">
-                      <span>Right flag</span>
-                      <span
-                        className="flag-comparison-radio-dot"
-                        aria-hidden="true"
-                      >
-                        {pendingChoice === "right" ? "✓" : ""}
-                      </span>
-                    </span>
-                  </button>
-                </>
-              )}
-            </div>
-
-            <div className="flag-comparison-actions">
-              <button
-                ref={neitherButtonRef}
-                type="button"
-                role="radio"
-                className="flag-comparison-neither"
-                aria-checked={pendingChoice === "neither"}
-                tabIndex={pendingChoice === "neither" ? 0 : -1}
-                disabled={isInitializing || isRenderingPair || !currentAssets}
-                onClick={() => handleSelectChoice("neither")}
-                onKeyDown={(e) => handleRadioKeyDown("neither", e)}
-              >
-                <span
-                  className="flag-comparison-radio-dot"
-                  aria-hidden="true"
+          <div className="flag-duel-pair">
+            {isInitializing || !currentUrls ? (
+              <>
+                <div className="flag-comparison-placeholder">
+                  Loading flag…
+                </div>
+                <div className="flag-comparison-placeholder">
+                  Loading flag…
+                </div>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="flag-comparison-card"
+                  aria-label={`Pick left flag, round ${currentIndex + 1} of ${totalPairs}`}
+                  onClick={() => handleVote("left")}
                 >
-                  {pendingChoice === "neither" ? "✓" : ""}
-                </span>
-                <span>Neither flag</span>
-              </button>
+                  <span className="flag-comparison-media">
+                    <img
+                      className="flag-comparison-image"
+                      src={currentUrls.leftUrl}
+                      width={768}
+                      height={512}
+                      alt={`Left flag option for round ${currentIndex + 1}`}
+                      decoding="async"
+                    />
+                  </span>
+                  <span className="flag-comparison-card-footer">
+                    <span>Left</span>
+                    <kbd className="flag-duel-key" aria-hidden="true">
+                      1
+                    </kbd>
+                  </span>
+                </button>
 
-              <button
-                type="button"
-                className="flag-comparison-confirm"
-                disabled={
-                  pendingChoice === null ||
-                  isInitializing ||
-                  isRenderingPair ||
-                  !currentAssets
-                }
-                onClick={handleConfirmChoice}
-              >
-                {currentIndex + 1 === totalPairs
-                  ? "Finish & reveal"
-                  : "Confirm choice"}
-              </button>
-            </div>
+                <button
+                  type="button"
+                  className="flag-comparison-card"
+                  aria-label={`Pick right flag, round ${currentIndex + 1} of ${totalPairs}`}
+                  onClick={() => handleVote("right")}
+                >
+                  <span className="flag-comparison-media">
+                    <img
+                      className="flag-comparison-image"
+                      src={currentUrls.rightUrl}
+                      width={768}
+                      height={512}
+                      alt={`Right flag option for round ${currentIndex + 1}`}
+                      decoding="async"
+                    />
+                  </span>
+                  <span className="flag-comparison-card-footer">
+                    <span>Right</span>
+                    <kbd className="flag-duel-key" aria-hidden="true">
+                      2
+                    </kbd>
+                  </span>
+                </button>
+              </>
+            )}
           </div>
+
+          <div className="flag-duel-actions">
+            <button
+              type="button"
+              className="flag-duel-undo"
+              disabled={isInitializing || completedVotes === 0}
+              onClick={handleUndo}
+            >
+              ← Undo
+            </button>
+
+            <button
+              type="button"
+              className="flag-comparison-neither"
+              disabled={isInitializing || !currentUrls}
+              aria-label={`Neither flag, skip round ${currentIndex + 1} of ${totalPairs}`}
+              onClick={() => handleVote("neither")}
+            >
+              <span>Neither</span>
+              <kbd className="flag-duel-key" aria-hidden="true">
+                3
+              </kbd>
+            </button>
+
+            <span className="flag-duel-spacer" aria-hidden="true" />
+          </div>
+
+          <p className="flag-duel-shortcuts" aria-hidden="true">
+            1 Left · 2 Right · 3 Neither · Z Undo
+          </p>
         </section>
       )}
 
-      {isCompleted && study && summary && (
+      {isCompleted && game && duelState && (
         <section
           className="flag-comparison-reveal"
-          aria-label="Blind comparison results"
+          aria-label="Flag duel results"
         >
           <div className="flag-comparison-summary-panel">
             <div className="flag-comparison-summary-header">
               <h2 ref={revealHeadingRef} tabIndex={-1}>
-                Comparison Results
+                Duel Complete
               </h2>
               <span className="flag-comparison-study-meta">
-                Study seed: <code>{study.studySeed}</code> ·{" "}
-                {study.dimensions.width}×{study.dimensions.height} flat SVG ·{" "}
-                {study.generatorRevision}
+                <code>{game.studySeed}</code> ·{" "}
+                {telemetryStatus === "sent"
+                  ? "Anonymous picks sent."
+                  : telemetryStatus === "sending"
+                    ? "Sending anonymous picks…"
+                    : "Saved locally."}
               </span>
             </div>
 
             <div className="flag-comparison-metrics">
-              <div className="flag-comparison-metric" data-metric="baseline">
+              <div className="flag-comparison-metric" data-metric="picked">
                 <span className="flag-comparison-metric-label">
-                  Original (baseline)
+                  Flags picked
                 </span>
                 <span className="flag-comparison-metric-value">
-                  {summary.baseline}
+                  {summary.picked}
                 </span>
                 <span className="flag-comparison-metric-sub">
-                  of {summary.total} pairs
-                </span>
-              </div>
-
-              <div className="flag-comparison-metric" data-metric="candidate">
-                <span className="flag-comparison-metric-label">
-                  New (candidate)
-                </span>
-                <span className="flag-comparison-metric-value">
-                  {summary.candidate}
-                </span>
-                <span className="flag-comparison-metric-sub">
-                  of {summary.total} pairs
+                  of {totalPairs} rounds
                 </span>
               </div>
 
               <div className="flag-comparison-metric" data-metric="neither">
-                <span className="flag-comparison-metric-label">Neither</span>
+                <span className="flag-comparison-metric-label">
+                  Skipped (Neither)
+                </span>
                 <span className="flag-comparison-metric-value">
                   {summary.neither}
                 </span>
                 <span className="flag-comparison-metric-sub">
-                  of {summary.total} pairs
+                  of {totalPairs} rounds
                 </span>
               </div>
             </div>
@@ -748,126 +656,166 @@ export function FlagComparison(): JSX.Element {
             <div className="flag-comparison-reveal-actions">
               <button
                 type="button"
-                className="flag-comparison-export"
-                onClick={handleExportJson}
+                className="flag-comparison-confirm"
+                onClick={handleStartNewDuel}
               >
-                Export JSON
+                Play another 10 rounds
               </button>
               <button
                 type="button"
                 className="flag-comparison-restart"
-                onClick={handleStartNewStudy}
+                onClick={handleDownloadJson}
               >
-                Start new comparison
+                Download JSON
               </button>
             </div>
           </div>
 
-          <ol className="flag-comparison-reveal-list">
-            {study.pairs.map((pair, index) => {
-              const vote = study.votes[index];
-              const chosenEdition = resolveChosenEdition(pair, vote);
-              const leftMode = getSideMode(pair, "left");
-              const rightMode = getSideMode(pair, "right");
-              const assets = renderedPairs[index];
-
-              return (
-                <li
-                  key={`${pair.left.value}-${pair.right.value}`}
-                  className="flag-comparison-reveal-item"
-                >
-                  <div className="flag-comparison-reveal-item-header">
-                    <h3>Pair {index + 1}</h3>
-                    <span className="flag-comparison-vote-pill">
-                      You chose: {formatVoteOutcome(chosenEdition)}
+          <div className="flag-duel-winners-section">
+            <h3>Your Picked Flags ({pickedFlags.length})</h3>
+            {pickedFlags.length === 0 ? (
+              <p className="flag-duel-empty-note">
+                You skipped all 10 rounds. Start another 10 rounds anytime!
+              </p>
+            ) : (
+              <ol className="flag-duel-winners-grid">
+                {pickedFlags.map((winner) => (
+                  <li key={winner.seed} className="flag-duel-winner-card">
+                    <span className="flag-comparison-media">
+                      <img
+                        className="flag-comparison-image"
+                        src={winner.url}
+                        width={768}
+                        height={512}
+                        alt={`Winning flag from round ${winner.pairNumber}`}
+                        decoding="async"
+                      />
                     </span>
-                  </div>
-
-                  <div className="flag-comparison-reveal-pair">
-                    <div
-                      className={`flag-comparison-reveal-card${
-                        vote === "left"
-                          ? " flag-comparison-reveal-card--picked"
-                          : ""
-                      }`}
-                    >
-                      <div className="flag-comparison-reveal-badges">
-                        <span
-                          className={`flag-comparison-edition-badge flag-comparison-edition-badge--${leftMode}`}
-                        >
-                          Left · {formatEditionLabel(leftMode)}
-                        </span>
-                        {vote === "left" && (
-                          <span className="flag-comparison-picked-tag">
-                            ✓ Picked
-                          </span>
-                        )}
-                      </div>
-                      <span className="flag-comparison-media">
-                        {assets ? (
-                          <img
-                            className="flag-comparison-image"
-                            src={assets.leftUrl}
-                            width={768}
-                            height={512}
-                            alt={`Pair ${index + 1} left flag (${leftMode})`}
-                            decoding="async"
-                          />
-                        ) : (
-                          <span className="flag-comparison-placeholder">
-                            Rendering…
-                          </span>
-                        )}
+                    <div className="flag-duel-winner-meta">
+                      <span className="flag-comparison-vote-pill">
+                        Round {winner.pairNumber}
                       </span>
-                      <code className="flag-comparison-seed">
-                        {pair.left.value}
-                      </code>
+                      <a
+                        className="flag-duel-open-link"
+                        href={generatorUrlForSeed(winner.seed)}
+                      >
+                        Open in Generator
+                      </a>
+                    </div>
+                    <code className="flag-comparison-seed">{winner.seed}</code>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+
+          <details className="flag-duel-all-rounds">
+            <summary>All {totalPairs} matchups &amp; seeds</summary>
+            <ol className="flag-comparison-reveal-list">
+              {game.pairs.map((pair, index) => {
+                const vote = duelState.votes[index];
+                const urls = pairUrls[index];
+                const outcomeLabel =
+                  vote === "left"
+                    ? "Left flag"
+                    : vote === "right"
+                      ? "Right flag"
+                      : "Neither";
+
+                return (
+                  <li
+                    key={`${pair.leftSeed}-${pair.rightSeed}`}
+                    className="flag-comparison-reveal-item"
+                  >
+                    <div className="flag-comparison-reveal-item-header">
+                      <h3>Round {pair.pairNumber}</h3>
+                      <span className="flag-comparison-vote-pill">
+                        Picked: {outcomeLabel}
+                      </span>
                     </div>
 
-                    <div
-                      className={`flag-comparison-reveal-card${
-                        vote === "right"
-                          ? " flag-comparison-reveal-card--picked"
-                          : ""
-                      }`}
-                    >
-                      <div className="flag-comparison-reveal-badges">
-                        <span
-                          className={`flag-comparison-edition-badge flag-comparison-edition-badge--${rightMode}`}
-                        >
-                          Right · {formatEditionLabel(rightMode)}
+                    <div className="flag-comparison-reveal-pair">
+                      <div
+                        className={`flag-comparison-reveal-card${
+                          vote === "left"
+                            ? " flag-comparison-reveal-card--picked"
+                            : ""
+                        }`}
+                      >
+                        <div className="flag-comparison-reveal-badges">
+                          <span className="flag-comparison-vote-pill">Left</span>
+                          {vote === "left" && (
+                            <span className="flag-comparison-picked-tag">
+                              Winner
+                            </span>
+                          )}
+                          <a
+                            className="flag-duel-open-link"
+                            href={generatorUrlForSeed(pair.leftSeed)}
+                          >
+                            Open in Generator
+                          </a>
+                        </div>
+                        <span className="flag-comparison-media">
+                          {urls && (
+                            <img
+                              className="flag-comparison-image"
+                              src={urls.leftUrl}
+                              width={768}
+                              height={512}
+                              alt={`Round ${pair.pairNumber} left flag`}
+                              decoding="async"
+                            />
+                          )}
                         </span>
-                        {vote === "right" && (
-                          <span className="flag-comparison-picked-tag">
-                            ✓ Picked
-                          </span>
-                        )}
+                        <code className="flag-comparison-seed">
+                          {pair.leftSeed}
+                        </code>
                       </div>
-                      <span className="flag-comparison-media">
-                        {assets ? (
-                          <img
-                            className="flag-comparison-image"
-                            src={assets.rightUrl}
-                            width={768}
-                            height={512}
-                            alt={`Pair ${index + 1} right flag (${rightMode})`}
-                            decoding="async"
-                          />
-                        ) : (
-                          <span className="flag-comparison-placeholder">
-                            Rendering…
-                          </span>
-                        )}
-                      </span>
-                      <code className="flag-comparison-seed">
-                        {pair.right.value}
-                      </code>
+
+                      <div
+                        className={`flag-comparison-reveal-card${
+                          vote === "right"
+                            ? " flag-comparison-reveal-card--picked"
+                            : ""
+                        }`}
+                      >
+                        <div className="flag-comparison-reveal-badges">
+                          <span className="flag-comparison-vote-pill">Right</span>
+                          {vote === "right" && (
+                            <span className="flag-comparison-picked-tag">
+                              Winner
+                            </span>
+                          )}
+                          <a
+                            className="flag-duel-open-link"
+                            href={generatorUrlForSeed(pair.rightSeed)}
+                          >
+                            Open in Generator
+                          </a>
+                        </div>
+                        <span className="flag-comparison-media">
+                          {urls && (
+                            <img
+                              className="flag-comparison-image"
+                              src={urls.rightUrl}
+                              width={768}
+                              height={512}
+                              alt={`Round ${pair.pairNumber} right flag`}
+                              decoding="async"
+                            />
+                          )}
+                        </span>
+                        <code className="flag-comparison-seed">
+                          {pair.rightSeed}
+                        </code>
+                      </div>
                     </div>
-                  </div>
-                </li>
-              );
-            })}
-          </ol>
+                  </li>
+                );
+              })}
+            </ol>
+          </details>
         </section>
       )}
     </main>
