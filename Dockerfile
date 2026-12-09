@@ -12,7 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   && cargo install wasm-pack --locked
 
 COPY flag-processor ./flag-processor
-RUN wasm-pack build flag-processor --target web --out-dir ../src/pkg --release --locked --no-opt \
+RUN wasm-pack build flag-processor --target web --out-dir ../src/pkg --release --no-opt -- --locked \
   && wasm-opt -Oz src/pkg/flag_processor_bg.wasm -o src/pkg/flag_processor_bg.wasm
 
 # Stage 2: Build minimal production frontend bundle with Vite
@@ -24,7 +24,7 @@ RUN corepack enable && corepack prepare pnpm@11.1.3 --activate
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 
-COPY index.html vite.config.ts tsconfig.json tsconfig.app.json tsconfig.node.json ./
+COPY index.html vite.config.ts tsconfig.json tsconfig.app.json tsconfig.node.json tsconfig.tests.json ./
 COPY public ./public
 COPY src ./src
 COPY server ./server
