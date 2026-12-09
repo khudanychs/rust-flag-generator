@@ -6,12 +6,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     pkg-config \
     libssl-dev \
     ca-certificates \
+    binaryen \
   && rm -rf /var/lib/apt/lists/* \
   && rustup target add wasm32-unknown-unknown \
   && cargo install wasm-pack --locked
 
 COPY flag-processor ./flag-processor
-RUN wasm-pack build flag-processor --target web --out-dir ../src/pkg --release
+RUN wasm-pack build flag-processor --target web --out-dir ../src/pkg --release --locked --no-opt \
+  && wasm-opt -Oz src/pkg/flag_processor_bg.wasm -o src/pkg/flag_processor_bg.wasm
 
 # Stage 2: Build minimal production frontend bundle with Vite
 FROM node:22-alpine AS web-builder

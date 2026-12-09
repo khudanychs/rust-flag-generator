@@ -23,6 +23,10 @@ const LOOPBACK_IPS = new Set([
 ]);
 
 function extractClientKey(req: IncomingMessage): string {
+  const cfConnectingIp = req.headers["cf-connecting-ip"];
+  if (typeof cfConnectingIp === "string" && cfConnectingIp.trim().length > 0) {
+    return cfConnectingIp.trim();
+  }
   const forwarded = req.headers["x-forwarded-for"];
   if (typeof forwarded === "string" && forwarded.trim().length > 0) {
     return forwarded.split(",")[0].trim();
