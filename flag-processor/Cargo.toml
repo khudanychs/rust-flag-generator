@@ -8,3 +8,13 @@ crate-type = ["cdylib"]
 
 [dependencies]
 wasm-bindgen = "0.2"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+[package.metadata.wasm-pack.profile.release]
+# Debian's binaryen (v108) corrupts wasm-bindgen 0.2.122 externref table limits,
+# causing WebAssembly.Table.grow() to fail on first init. Rely on rustc/LLVM LTO + strip.
+wasm-opt = false

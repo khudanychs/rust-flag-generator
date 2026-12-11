@@ -33,7 +33,7 @@ All legacy generator editions (`v2`–`v8`), `Recommended: On/Off` personal prof
 
 ## 4. Production Docker Deployment & Telemetry Analysis
 
-- **Docker Files**: `.dockerignore`, multi-stage non-root `Dockerfile` (native `binaryen` `wasm-opt -Oz` + `wasm-pack --no-opt` for `aarch64`/`amd64` -> Vite frontend build -> `node:22-alpine` runtime with `/data` telemetry volume & `HEALTHCHECK`), hardened `docker-compose.yml` (`127.0.0.1:${PORT:-3002}:3000` loopback bind behind Caddy/Cloudflare, `restart: unless-stopped`, `read_only: true`, `cap_drop: ALL`, `no-new-privileges`), and one-command `./deploy.sh`.
+- **Docker Files**: `.dockerignore`, multi-stage non-root `Dockerfile` (`wasm-pack --no-opt` with Rust release LTO/strip for `aarch64`/`amd64` -> Vite frontend build -> `node:22-alpine` runtime with `/data` telemetry volume & `HEALTHCHECK`), hardened `docker-compose.yml` (`127.0.0.1:${PORT:-3002}:3000` loopback bind behind Caddy/Cloudflare, `restart: unless-stopped`, `read_only: true`, `cap_drop: ALL`, `no-new-privileges`), and one-command `./deploy.sh`.
 - **Reverse-Proxy Rate Limiting**: `server/rate-limit.ts` prioritizes `CF-Connecting-IP` (when behind Cloudflare + Caddy loopback) before falling back to `X-Forwarded-For` / socket IP.
 - **Scripts**: `scripts/analyze-compare-telemetry.mjs` aggregates `/data/compare-telemetry.jsonl` win/skip rates by composition family, symbol, and seed.
 
